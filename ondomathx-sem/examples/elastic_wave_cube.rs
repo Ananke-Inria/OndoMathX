@@ -5,15 +5,15 @@
 //!   σ(u) = λ tr(ε(u)) I + 2μ ε(u),   ρ = 1, λ = 2, μ = 1,
 //!   f = (bump, 0, 0) at the centre,   g = Ricker wavelet,
 //! ```
-//! with spectral elements of order 4 on 12 × 12 × 12 hexahedra and the
+//! with spectral elements of order 4 on 20 × 20 × 20 hexahedra and the
 //! leapfrog scheme in time.
 //!
 //! ```text
 //! cargo run --release --example elastic_wave_cube
 //! ```
 //! Output in `out/elastic_wave_cube/` (git-ignored): the mesh for Vizir
-//! (`.mesh`), and every 0.1 time unit the displacement for ParaView (`.vtk`)
-//! and for Vizir (`.sol`).
+//! (`.mesh`), and every 0.1 time unit the displacement for ParaView (binary `.vtk`)
+//! and for Vizir (binary `.solb`).
 
 use std::time::Instant;
 
@@ -24,11 +24,20 @@ use ondomathx_sem::kernels::IsotropicElastic;
 use ondomathx_sem::{Iso3, Numbering, Space, VizirWriter, VtkField, VtkWriter};
 
 use ondomathx_toolbox::io_vizir::write_sols;
+use ondomathx_toolbox::io_vtk::Encoding;
 use ondomathx_toolbox::signals::{bump, ricker};
 
 fn main() {
-    // 1. The mesh: [0, 1]³ cut into 12 × 12 × 12 hexahedra (`ondomathx-mesh`).
-    let mesh = Cube::new([0.0, 0.0, 0.0], 1.0, 1.0, 1.0,24, 24, 24, None, None);
+    // 0. Threads: 10, the performance cores of an M4 Pro. The 4 efficiency
+    //    cores slow the time loop down (3.2 ms per step on 10 threads, 3.5 on
+    //    14, without the outputs).
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(10)
+        .build_global()
+        .unwrap();
+
+    // 1. The mesh: [0, 1]³ cut into 20 × 20 × 20 hexahedra (`ondomathx-mesh`).
+    let mesh = Cube::new([0.0, 0.0, 0.0], 1.0, 1.0, 1.0, 20, 20, 20, None, None);
 
     // 2. The space: Gauss–Lobatto elements of order 4 (5 points per direction),
     //    continuous across the elements. The displacement has 3 components.
@@ -71,8 +80,8 @@ fn main() {
     std::fs::create_dir_all(&dir).unwrap();
     mesh.write_mesh(dir.join("elastic_wave_cube.mesh").to_str().unwrap())
         .unwrap();
-    let vtk = VtkWriter::new(&space);
-    let vizir = VizirWriter::new(&space, &mesh);
+    let vtk = VtkWriter::with_encoding(&space, Encoding::Binary);
+    let vizir = VizirWriter::with_encoding(&space, &mesh, Encoding::Binary);
     let output_every = (0.1 / dt).floor() as usize;
 
     // 7. The leapfrog scheme, u(0) = u'(0) = 0:
@@ -106,7 +115,7 @@ fn main() {
                 .unwrap();
             vizir
                 .write(
-                    dir.join(format!("elastic_wave_cube.{n_out:05}.sol")),
+                    dir.join(format!("elastic_wave_cube.{n_out:05}.solb")),
                     &u_now,
                     3,
                 )
@@ -124,10 +133,10 @@ fn main() {
     );
 
     // 9. Vizir: the time series (`.sols`) and the command that opens it.
-    let sols: Vec<String> = (0..n_out).map(|k| format!("elastic_wave_cube.{k:05}.sol")).collect();
+    let sols: Vec<String> = (0..n_out).map(|k| format!("elastic_wave_cube.{k:05}.solb")).collect();
     write_sols(dir.join("elastic_wave_cube.sols"), &sols).unwrap();
-    // Vizir adds the solution on the boundary faces (the .sol files hold the
+    // Vizir adds the solution on the boundary faces (the .solb files hold the
     // volume elements only; `Checksurf`, user guide 7.10).
     std::fs::write(dir.join("default.vizir"), "Checksurf\n1\n").unwrap();
-    println!("cd {} && vizir4 -in elastic_wave_cube.mesh -sol elastic_wave_cube.00000.sol -sols elastic_wave_cube.sols", dir.display());
+    println!("cd {} && vizir4 -in elastic_wave_cube.mesh -sol elastic_wave_cube.00000.solb -sols elastic_wave_cube.sols", dir.display());
 }

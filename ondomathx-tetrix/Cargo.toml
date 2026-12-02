@@ -8,23 +8,23 @@ repository.workspace = true
 readme = "README.md"
 keywords = ["finite-element", "tetrahedron", "wave-equation", "simulation"]
 categories = ["mathematics", "science", "simulation"]
-
+exclude = ["tools/"]
 
 # Code generators of the hard-coded tables of element/ (developer
-# tools, not installed): cargo run --example gen_mat_10_4, ….
-[[example]]
+# tools, not published: `exclude` above): cargo run --bin gen_mat_10_4, ….
+[[bin]]
 name = "gen_mat_10_4"
 path = "tools/gen_mat_10_4.rs"
 
-[[example]]
+[[bin]]
 name = "gen_mat_10_5"
 path = "tools/gen_mat_10_5.rs"
 
-[[example]]
+[[bin]]
 name = "gen_mat_15_14"
 path = "tools/gen_mat_15_14.rs"
 
-[[example]]
+[[bin]]
 name = "gen_mat_10b"
 path = "tools/gen_mat_10b.rs"
 

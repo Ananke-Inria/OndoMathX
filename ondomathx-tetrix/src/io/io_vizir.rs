@@ -6,7 +6,7 @@ use std::io;
 use std::path::Path;
 
 use ondomathx_mesh::mesh::UnstructuredMesh;
-use ondomathx_toolbox::io_vizir::HoSolution;
+use ondomathx_toolbox::io_vizir::{Encoding, HoSolution};
 
 use crate::space::p2_plus::{P2PlusSpace, ORDER};
 
@@ -22,7 +22,13 @@ pub struct VizirWriter {
 impl VizirWriter {
     /// Formats the header and the P2 node positions (barycentric) of
     /// `fe_space`, built on `mesh`.
-    pub fn new(fe_space: &P2PlusSpace, _mesh: &UnstructuredMesh) -> Self {
+    pub fn new(fe_space: &P2PlusSpace, mesh: &UnstructuredMesh) -> Self {
+        Self::with_encoding(fe_space, mesh, Encoding::Ascii)
+    }
+
+    /// [`VizirWriter::new`], files written with `encoding` (`Encoding::Binary`:
+    /// libMeshb `.solb`, to be named `*.solb`).
+    pub fn with_encoding(fe_space: &P2PlusSpace, _mesh: &UnstructuredMesh, encoding: Encoding) -> Self {
         let nloc = fe_space.num_loc_p2_dofs();
         let positions: Vec<Vec<f64>> = (0..nloc)
             .map(|i| fe_space.get_barycentric_coordinates(fe_space.loc_dof_coordinates(i)).to_vec())
@@ -33,7 +39,7 @@ impl VizirWriter {
             .map(|(e, i)| fe_space.p2_glob2glob(fe_space.p2_loc2glob(e, i)))
             .collect();
         VizirWriter {
-            sol: HoSolution::new("TetrahedraP1", ORDER, &positions, n_elem),
+            sol: HoSolution::with_encoding(encoding, "TetrahedraP1", ORDER, &positions, n_elem),
             glob,
             nloc,
             n_dof: fe_space.num_dofs(),

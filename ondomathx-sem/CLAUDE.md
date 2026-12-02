@@ -97,7 +97,12 @@ cargo fmt
   groups (the eight examples' snapshots unchanged); the transfers
   `collect_dg`, `collect_avg_dg`, `scatter_cg` (global layout `[dof][comp]`)
   were added with it. About 199 MB on a 7.2 M-DoF Q4 cube (one DG vector
-  111 MB; the former groups ≈ 110 MB).
+  111 MB; the former groups ≈ 110 MB). Read-only access since 2026-12-01:
+  `Space::continuous_map() -> Option<&DgMap>` (`None` without the
+  numbering), for external backends (the f32 GPU prototype needs the copies
+  of each DoF). It is in storage order; a map rebuilt from the mesh numbering
+  does not match the vectors of a mixed mesh (test
+  `continuous_map_follows_the_storage`, on `partial_2d`).
 - **Elements are reordered by geometric type.** Storage holds contiguous groups:
   affine, general Q1, general Q2. Each group gets its own monomorphized loop. A
   permutation `mesh_elem[e]` maps storage to mesh order (labels, I/O).
@@ -915,6 +920,17 @@ code, output in `out/<example>/`), bump of radius 0.1 on the x component ×
   cube 2.3 ms/step (257); nearly incompressible square 1.34 ms/step (11 252
   steps, 15 s), cube 3.6 ms/step (4085 steps, 15 s). Amplitudes stay bounded
   over the snapshots (stable).
+- `elastic_wave_cube.rs` since 2026-11-30: **20³ cubes** (8000 elements,
+  1 594 323 DoFs, 428 steps) and a global rayon pool of **10 threads** (the M4
+  Pro's performance cores; the efficiency cores slow it: 3.2 ms/step on 10
+  threads, 3.5 on 14, without output). With output 5.3 ms/step (2.3 s; the 10
+  snapshots 2.3 GB of ASCII); since the binary output (same day) 3.9 ms/step
+  (1.7 s, 883 MB). Scratch benchmark of its loop (best of 7): at 12³
+  (10 threads) 0.90 ms/step = K u 0.58 + shared sum 0.17 + update 0.09; the
+  point loop (push-forward, stress, pull-back) is scalar in the assembly and
+  takes 59 % of K u on 1 thread but 27 % on 10 (the derivative sweeps,
+  vectorised, and the gather/scatter scale only 3.2×); at 20³ 3.2 ms/step = K u
+  2.1 + 0.45 + 0.46.
 - Comparison (measured with the former combined example, same loops; 14
   threads, same machine; C++ `-O3` OpenMP, patched copies with a chrono
   around the loop, output on/off), ms per step without output,
@@ -929,7 +945,11 @@ Later, unordered:
   (`get_parent_face` is there); paraxial ABC (needs Anamesh `get_parent_face`
   plus boundary kernels); PML.
 - Physics: anisotropic `Cijkl`, nonlinear (Neo-Hookean) laws.
-- Output: binary VTK (ASCII 3D snapshots are ~150 MB), receivers.
+- Output: ~~binary VTK~~ (done 2026-11-30, with binary Vizir `.solb`:
+  `VtkWriter::with_encoding` / `VizirWriter::with_encoding` with
+  `ondomathx_toolbox::io_vtk::Encoding::Binary`, see the workspace CLAUDE.md
+  "Binary output"; used by `elastic_wave_cube`, `nearly_incompressible_wave_cube`,
+  `acoustic_wave_circle`), receivers.
 - Performance: ~~skip the identity sweeps~~ (done 2026-11-21: a `Sweep`
   pass whose 1D interpolation is the identity — Lobatto rule with `M = N` —
   is not run, bitwise the same results; 8000 Q1 hexes, 14 threads: mixed

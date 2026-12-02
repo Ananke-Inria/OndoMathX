@@ -2,7 +2,7 @@
 /// `transpose_gradient_interpolation` in `element/tet_10_5.rs`.
 ///
 /// Runs with:
-///   cargo run --example gen_mat_10_5
+///   cargo run --bin gen_mat_10_5
 ///
 /// GRADIENT_MAT[k][i] = ∂φ_i/∂x_d(q_j)   where k = j*3+d  (15 rows × 10 cols)
 

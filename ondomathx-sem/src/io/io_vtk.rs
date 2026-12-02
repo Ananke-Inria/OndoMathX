@@ -1,4 +1,4 @@
-//! Legacy ASCII VTK output (ParaView) on tessellated elements.
+//! Legacy VTK output (ParaView, ASCII or binary) on tessellated elements.
 //!
 //! Every element is split into `P^D` linear sub-cells (VTK_QUAD 9 /
 //! VTK_HEXAHEDRON 12) on its GLL points. Points are duplicated per element in
@@ -6,12 +6,12 @@
 //! from storage. The points and cells are formatted once in
 //! [`VtkWriter::new`]; each [`VtkWriter::write`] only formats the data. The
 //! format is `ondomathx_toolbox::io_vtk` (values with `|v| < 1e-40` written
-//! as `0`).
+//! as `0`; [`VtkWriter::with_encoding`] for binary files).
 
 use std::io;
 use std::path::Path;
 
-use ondomathx_toolbox::io_vtk::{Field, VtkGrid};
+use ondomathx_toolbox::io_vtk::{Encoding, Field, VtkGrid};
 
 use crate::element::shape::Shape;
 use crate::space::Space;
@@ -34,8 +34,14 @@ pub struct VtkWriter {
 }
 
 impl VtkWriter {
-    /// Formats the tessellated geometry of `space`.
+    /// Formats the tessellated geometry of `space`, ASCII files.
     pub fn new<const D: usize, S: Shape<D>>(space: &Space<D, S>) -> Self {
+        Self::with_encoding(space, Encoding::Ascii)
+    }
+
+    /// Encodes the tessellated geometry of `space`, files written with
+    /// `encoding` (`Encoding::Binary`: the legacy `BINARY` format, big-endian).
+    pub fn with_encoding<const D: usize, S: Shape<D>>(space: &Space<D, S>, encoding: Encoding) -> Self {
         let nloc = S::NLOC;
         let n_elem = space.num_elements();
         // Sub-cells per direction (1 for the unused directions).
@@ -54,7 +60,8 @@ impl VtkWriter {
             [1, 1, 1],
             [0, 1, 1],
         ];
-        let grid = VtkGrid::new(
+        let grid = VtkGrid::with_encoding(
+            encoding,
             "ondomathx-sem",
             D,
             n_elem * nloc,

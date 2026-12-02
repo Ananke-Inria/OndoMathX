@@ -1,0 +1,37 @@
+[package]
+name = "ondomathx-sem-gpu"
+version = "0.0.1"
+description = "f32 GPU kernels (CubeCL) for ondomathx-sem: Q1 hexahedra, isotropic elasticity."
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Ananke-Inria/OndoMathX"
+publish = false
+
+# Own workspace: the root workspace excludes this crate, so that CubeCL and its
+# backends stay out of the main builds and Cargo.lock.
+[workspace]
+
+[features]
+# Apple GPUs (Metal Shading Language through wgpu); `wgpu` (WGSL, any GPU),
+# `cuda` (NVIDIA) and `cpu` are the alternatives:
+# `--no-default-features --features cuda`.
+default = ["metal"]
+metal = ["cubecl/metal"]
+wgpu = ["cubecl/wgpu"]
+cuda = ["cubecl/cuda"]
+cpu = ["cubecl/cpu"]
+
+# Code generators (development tools): in tools/.
+[[bin]]
+name = "gen_sweep_hc"
+path = "tools/gen_sweep_hc.rs"
+
+[dependencies]
+cubecl = { version = "=0.11.4", default-features = false, features = ["std", "stdlib"] }
+ondomathx-sem = { path = "../ondomathx-sem" }
+ondomathx-mesh = { path = "../ondomathx-mesh" }
+ondomathx-toolbox = { path = "../ondomathx-toolbox" }
+lobatto = "0.1.4"
+
+[dev-dependencies]
+rayon = "1"

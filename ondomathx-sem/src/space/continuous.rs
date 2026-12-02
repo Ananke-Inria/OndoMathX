@@ -27,6 +27,19 @@ impl<const D: usize, S: Shape<D>> Space<D, S> {
             .expect("this function needs the continuous numbering: build the space with Numbering::Continuous")
     }
 
+    /// The continuous numbering, read-only: for each global DoF `g` its copies
+    /// in this space's storage (`glob2dg(g)`: stored nodes `k = e·NLOC + n`,
+    /// `e` in storage order, so component `c` of copy `k` is at
+    /// `(k / NLOC)·C·NLOC + c·NLOC + k % NLOC`), and for each copy its DoF
+    /// (`dg2glob(k)`). `None` for a space built with `Numbering::None`.
+    ///
+    /// Storage order is not mesh order (elements are grouped by
+    /// [`GeoKind`](super::GeoKind)): a map rebuilt from the mesh numbering
+    /// does not match the vectors of a mixed mesh; this one does.
+    pub fn continuous_map(&self) -> Option<&DgMap> {
+        self.dg_map.as_ref()
+    }
+
     /// Number of global DOFs of the continuous numbering (distinct nodes).
     pub fn num_dofs(&self) -> usize {
         self.dg_map().num_dofs()

@@ -365,3 +365,41 @@ fn transfers_between_dg_and_global() {
         assert!((a - b).abs() <= 1e-15 * a.abs().max(1.0), "{a} vs {b}");
     }
 }
+
+/// `continuous_map` on a mixed mesh (affine left half, Q1 right half,
+/// alternating along each row of the mesh: storage order differs from mesh
+/// order): the copies of each DoF are at the same point, cover every stored
+/// node once, and `dg2glob` inverts `glob2dg`. `None` without the continuous
+/// numbering.
+#[test]
+fn continuous_map_follows_the_storage() {
+    let mesh = square(5, 3, false, Some(partial_2d()));
+    let space = Space::<2, Iso2<4>>::new(&mesh, Numbering::Continuous);
+    let counts = kind_counts(&space);
+    assert!(counts.iter().filter(|&&c| c > 0).count() >= 2, "kinds {counts:?}");
+    assert!((0..space.num_elements()).any(|e| space.mesh_element(e) != e));
+
+    let map = space.continuous_map().expect("continuous numbering");
+    assert_eq!(map.num_dofs(), space.num_dofs());
+    let x = space.sample::<2>(|x| x);
+    let nloc = space.num_loc_dofs();
+    let at = |k: usize, c: usize| (k / nloc) * 2 * nloc + c * nloc + k % nloc;
+    let mut seen = vec![0usize; space.num_dg_dofs()];
+    for g in 0..map.num_dofs() {
+        let copies = map.glob2dg(g);
+        let k0 = copies[0] as usize;
+        for &k in copies {
+            let k = k as usize;
+            seen[k] += 1;
+            assert_eq!(map.dg2glob(k), g);
+            for c in 0..2 {
+                let (a, b) = (x[at(k, c)], x[at(k0, c)]);
+                assert!((a - b).abs() <= 1e-12, "DoF {g}, copy {k}: {a} vs {b}");
+            }
+        }
+    }
+    assert!(seen.iter().all(|&s| s == 1));
+
+    let dg = Space::<2, Iso2<4>>::new(&mesh, Numbering::None);
+    assert!(dg.continuous_map().is_none());
+}

@@ -7,7 +7,7 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
-use ondomathx_toolbox::io_vtk::{Field, VtkGrid};
+use ondomathx_toolbox::io_vtk::{Encoding, Field, VtkGrid};
 
 use crate::space::p2_plus::P2PlusSpace;
 
@@ -31,8 +31,15 @@ pub struct VtkWriter {
 impl VtkWriter {
     /// Formats the P2 points and the quadratic tetrahedra of `fe_space`.
     pub fn new(fe_space: &P2PlusSpace) -> Self {
+        Self::with_encoding(fe_space, Encoding::Ascii)
+    }
+
+    /// [`VtkWriter::new`], files written with `encoding` (`Encoding::Binary`:
+    /// the legacy `BINARY` format, big-endian).
+    pub fn with_encoding(fe_space: &P2PlusSpace, encoding: Encoding) -> Self {
         let n_p2 = fe_space.p2_num_dofs();
-        let grid = VtkGrid::new(
+        let grid = VtkGrid::with_encoding(
+            encoding,
             "ondomathx-tetrix",
             3,
             n_p2,

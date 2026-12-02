@@ -1,5 +1,7 @@
 [workspace]
 members = ["ondomathx-mesh", "ondomathx-sem", "ondomathx-tetrix", "ondomathx-toolbox"]
+# Own workspace (CubeCL/wgpu dependencies kept out of the main builds).
+exclude = ["ondomathx-sem-gpu"]
 resolver = "2"
 
 [workspace.package]

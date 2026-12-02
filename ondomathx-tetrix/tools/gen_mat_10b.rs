@@ -8,7 +8,7 @@
 ///   K_BB = a00·KBB_00 + a01·KBB_01 + a02·KBB_02 + a11·KBB_11 + a12·KBB_12 + a22·KBB_22
 ///
 /// Runs with:
-///   cargo run --example gen_mat_10b
+///   cargo run --bin gen_mat_10b
 
 use ondomathx_tetrix::element::{tet_10b, tet_14};
 

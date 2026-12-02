@@ -22,7 +22,7 @@
 //! ```
 //! Output in `out/nearly_incompressible_wave_cube/` (git-ignored): the mesh
 //! for Vizir (`.mesh`), and every 0.1 time unit the displacement and the
-//! pressure `p = λ (M^P)⁻¹ B u` for ParaView (`.vtk`) and for Vizir (`.sol`).
+//! pressure `p = λ (M^P)⁻¹ B u` for ParaView (binary `.vtk`) and for Vizir (binary `.solb`).
 
 use std::time::Instant;
 
@@ -39,6 +39,7 @@ use rayon::prelude::*;
 
 use ondomathx_toolbox::lal::power_iteration;
 use ondomathx_toolbox::io_vizir::write_sols;
+use ondomathx_toolbox::io_vtk::Encoding;
 use ondomathx_toolbox::signals::{bump, ricker};
 
 /// The Gauss–Lobatto rule at the displacement nodes, used for `b(u, q)` when
@@ -123,8 +124,8 @@ fn main() {
     let name = "nearly_incompressible_wave_cube";
     mesh.write_mesh(dir.join(format!("{name}.mesh")).to_str().unwrap())
         .unwrap();
-    let (vtk_u, vizir_u) = (VtkWriter::new(&disp), VizirWriter::new(&disp, &mesh));
-    let (vtk_p, vizir_p) = (VtkWriter::new(&pres), VizirWriter::new(&pres, &mesh));
+    let (vtk_u, vizir_u) = (VtkWriter::with_encoding(&disp, Encoding::Binary), VizirWriter::with_encoding(&disp, &mesh, Encoding::Binary));
+    let (vtk_p, vizir_p) = (VtkWriter::with_encoding(&pres, Encoding::Binary), VizirWriter::with_encoding(&pres, &mesh, Encoding::Binary));
     let inv_mass_p = pres.inverse_mass_with_dg::<PressureMass3>(&Constant(1.0));
     let divergence = Divergence {
         coef: Constant(1.0),
@@ -179,10 +180,10 @@ fn main() {
                 .write(dir.join(format!("{name}_pressure.{n_out}.vtk")), &[p_field])
                 .unwrap();
             vizir_u
-                .write(dir.join(format!("{name}.{n_out:05}.sol")), &u_now, 3)
+                .write(dir.join(format!("{name}.{n_out:05}.solb")), &u_now, 3)
                 .unwrap();
             vizir_p
-                .write(dir.join(format!("{name}_pressure.{n_out:05}.sol")), &p, 1)
+                .write(dir.join(format!("{name}_pressure.{n_out:05}.solb")), &p, 1)
                 .unwrap();
             n_out += 1;
         }
@@ -197,13 +198,13 @@ fn main() {
     );
 
     // 9. Vizir: the time series (`.sols`) and the command that opens it.
-    let sols: Vec<String> = (0..n_out).map(|k| format!("{name}.{k:05}.sol")).collect();
+    let sols: Vec<String> = (0..n_out).map(|k| format!("{name}.{k:05}.solb")).collect();
     write_sols(dir.join(format!("{name}.sols")), &sols).unwrap();
-    let sols_pressure: Vec<String> = (0..n_out).map(|k| format!("{name}_pressure.{k:05}.sol")).collect();
+    let sols_pressure: Vec<String> = (0..n_out).map(|k| format!("{name}_pressure.{k:05}.solb")).collect();
     write_sols(dir.join(format!("{name}_pressure.sols")), &sols_pressure).unwrap();
-    // Vizir adds the solution on the boundary faces (the .sol files hold the
+    // Vizir adds the solution on the boundary faces (the .solb files hold the
     // volume elements only; `Checksurf`, user guide 7.10).
     std::fs::write(dir.join("default.vizir"), "Checksurf\n1\n").unwrap();
-    println!("cd {} && vizir4 -in {name}.mesh -sol {name}.00000.sol -sols {name}.sols", dir.display());
-    println!("cd {} && vizir4 -in {name}.mesh -sol {name}_pressure.00000.sol -sols {name}_pressure.sols", dir.display());
+    println!("cd {} && vizir4 -in {name}.mesh -sol {name}.00000.solb -sols {name}.sols", dir.display());
+    println!("cd {} && vizir4 -in {name}.mesh -sol {name}_pressure.00000.solb -sols {name}_pressure.sols", dir.display());
 }

@@ -26,7 +26,7 @@ use std::io;
 use std::path::Path;
 
 use ondomathx_mesh::mesh::Mesh;
-use ondomathx_toolbox::io_vizir::HoSolution;
+use ondomathx_toolbox::io_vizir::{Encoding, HoSolution};
 
 use crate::element::shape::Shape;
 use crate::space::Space;
@@ -47,6 +47,12 @@ impl VizirWriter {
     /// Panics for an anisotropic shape or a mesh with several (or
     /// unsupported) volume element types.
     pub fn new<const D: usize, S: Shape<D>, M: Mesh>(space: &Space<D, S>, mesh: &M) -> Self {
+        Self::with_encoding(space, mesh, Encoding::Ascii)
+    }
+
+    /// [`VizirWriter::new`], files written with `encoding`
+    /// (`Encoding::Binary`: libMeshb `.solb`, to be named `*.solb`).
+    pub fn with_encoding<const D: usize, S: Shape<D>, M: Mesh>(space: &Space<D, S>, mesh: &M, encoding: Encoding) -> Self {
         assert!(
             S::ISOTROPIC,
             "Vizir HOSolAt needs one degree: anisotropic shape {:?}",
@@ -71,7 +77,7 @@ impl VizirWriter {
         };
         let nloc = S::NLOC;
         let positions: Vec<Vec<f64>> = (0..nloc).map(|node| space.loc_dof_coordinates(node).to_vec()).collect();
-        let sol = HoSolution::new(tag, S::N[0] - 1, &positions, space.num_elements());
+        let sol = HoSolution::with_encoding(encoding, tag, S::N[0] - 1, &positions, space.num_elements());
         let mut order: Vec<usize> = (0..space.num_elements()).collect();
         order.sort_by_key(|&e| space.mesh_element(e));
         VizirWriter { sol, tag, nloc, order }

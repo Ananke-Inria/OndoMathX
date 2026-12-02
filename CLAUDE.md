@@ -181,8 +181,9 @@ TetriX layout (2026-11-26): `src/`, `benches/`, `tests/`, `examples/`,
 `examples/acoustic_wave_heart.rs` (output in `out/acoustic_wave_heart/`,
 git-ignored, as sem's examples; its 60 output files bit-identical); the
 `gen_mat_*` code generators of the `finite_element/` tables are in `tools/`,
-declared `[[example]]` (`cargo run --example gen_mat_10_4`), so no binary is
-installed with the crate.
+declared `[[bin]]` with `path = "tools/…"` (`cargo run --bin gen_mat_10_4`;
+2026-12-02, were `[[example]]`: a generator is a program, not an example).
+Same convention in sem-gpu and lobatto.
 
 Vizir output fixed (2026-11-26): the `.sol` field-type line was the component
 count (`1 3` for a 3D displacement), which libMeshb reads as a symmetric
@@ -214,6 +215,36 @@ names**, the 3D examples (heart, the three cubes) write `default.vizir` with
 `Checksurf 1` next to their output, and the runs end with `cd <dir> && vizir4
 -in <mesh> -sol <first>.00000.sol -sols <name>.sols`. Heart mesh: 1788 of its
 boundary faces are missing from its `Triangles`; Vizir adds them.
+
+Binary output (2026-11-30, the user's choices: legacy binary VTK, an
+encoding enum, binary in the large examples only, Vizir in the same pass):
+`ondomathx_toolbox::io_vtk::Encoding { Ascii (default), Binary }` (also
+`io_vizir::Encoding`, the same type). `VtkGrid::new` and `HoSolution::new`
+unchanged (ASCII, bytes as before); `VtkGrid::with_encoding(encoding, …)`,
+`HoSolution::with_encoding(encoding, …)`; the adapters
+`VtkWriter::with_encoding(&space, enc)` and `VizirWriter::with_encoding(&space,
+&mesh, enc)` in sem and TetriX (`new` = ASCII; no re-export of `Encoding`).
+- VTK binary: the legacy `BINARY` file, the ASCII keyword lines, big-endian
+  f64 points and data, i32 cells and cell types, each array followed by a
+  newline; denormals flushed as in ASCII. ParaView 6.0.1's legacy reader
+  gives the same points, cells, types and arrays as the ASCII file, bitwise
+  (sem Q1 hexahedra, Q2 quadrangles, TetriX quadratic tetrahedra).
+- Vizir binary `.solb`: libMeshb version 3 as Vizir writes its own files
+  (i32 byte-order code 1, i32 version 3, then per keyword i32 code, i64
+  absolute offset of the next keyword, i32 count; solutions add i32 field
+  count, types, degree, node count; End = 54 with offset 0; little-endian).
+  Codes `io_vizir::binary_codes` (libmeshb8.h): TrianglesP1 107/167,
+  QuadrilateralsQ1 110/171, Q2 111/172, TetrahedraP1 113/175, HexahedraQ1
+  122/187, Q2 123/188 (solution / NodesPositions); another tag panics in
+  binary. Checked with `vizir4 -checksurf`: for all six types its output
+  from the `.solb` equals its output from the `.sol` (byte-identical), and
+  changes when the positions keyword is hidden (TetriX: on a file with two
+  nodes swapped, its P2 order being Vizir's default) — so the positions are
+  read.
+- The examples `elastic_wave_cube`, `nearly_incompressible_wave_cube` and
+  `acoustic_wave_circle` (sem) write binary VTK and `.solb` (their `.sols`
+  list the `.solb` files); the others stay ASCII. `elastic_wave_cube` (20³):
+  2.3 GB → 883 MB, 5.3 → 3.9 ms/step with output.
 
 Common module structure (2026-11-26; the rest of each crate to be sorted
 later): `io` (`io::io_vtk`, `io::io_vizir`), `element` (the reference element
