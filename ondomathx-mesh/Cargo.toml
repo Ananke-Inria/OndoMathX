@@ -1,6 +1,6 @@
 [package]
 name = "ondomathx-mesh"
-version = "0.1.0"
+version = "0.2.0"
 description = "Meshes, geometric maps, labels and DOF numbering for the OndoMathX finite-element crates."
 edition.workspace = true
 license.workspace = true

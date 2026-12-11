@@ -174,7 +174,15 @@ eight examples bit-identical). TetriX: `assemble_stiffness`, `assemble_mass`
 field needing xyz, label or index is refused at compile time); it multiplies
 α (its driver's 60 output files bit-identical). Versions for the next
 publication: toolbox 0.1.2, sem 0.3.0, tetrix 0.3.0 (both require toolbox
-0.1.2).
+0.1.2); published 2026-12-02.
+
+Versions bumped 2026-12-11 (not yet published): mesh 0.2.0 (facet API:
+`get_boundary_faces` → `get_boundary_facets`, breaking), toolbox 0.1.3
+(`DgRestriction`, additive; its `mesh` feature exposes no mesh type), sem
+0.4.0 (`_dg` rename, `max_eigenvalue` removed, subdomains, `FacetSpace`),
+tetrix 0.4.0 (its API takes `UnstructuredMesh`, so mesh 0.2 is breaking).
+Each requires the new versions of the others; `cargo package` of the four
+together verifies.
 
 TetriX layout (2026-11-26): `src/`, `benches/`, `tests/`, `examples/`,
 `tools/` side by side. The former `TetriX` binary (`src/main.rs`) is

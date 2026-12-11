@@ -1,6 +1,6 @@
 [package]
 name = "ondomathx-toolbox"
-version = "0.1.2"
+version = "0.1.3"
 description = "Shared tools of the OndoMathX crates."
 edition.workspace = true
 license.workspace = true
@@ -14,7 +14,7 @@ categories = ["mathematics", "science", "simulation"]
 mesh = ["dep:ondomathx-mesh"]
 
 [dependencies]
-ondomathx-mesh = { path = "../ondomathx-mesh", version = "0.1.0", optional = true }
+ondomathx-mesh = { path = "../ondomathx-mesh", version = "0.2.0", optional = true }
 rayon = "1"
 
 # The D4 benchmark (mass model) runs on both spaces. Path-only
