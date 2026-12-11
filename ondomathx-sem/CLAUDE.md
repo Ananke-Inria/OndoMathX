@@ -38,6 +38,8 @@ before that date use the old names:
 | `c_boundary_mask`, `c_start_vector`, `c_max_eigenvalue` | `boundary_mask`, `start_vector`, `max_eigenvalue` |
 | `label(e)`, `ref_point(node)` | `get_label(e)`, `loc_dof_coordinates(node)` (+ `is_affine(e)`) |
 | `Sweep::interpolate` / `_t`, `gradient` / `_t`, `back` / `_t` | `interpolation` / `transpose_interpolation`, `gradient_interpolation` / `transpose_gradient_interpolation`, `back_interpolation` / `transpose_back_interpolation` |
+| `local_mass(coef)`, `local_load::<C>(f)`, `local_load_with::<Q, C>(f)` (renamed 2026-12-11) | `mass_dg(coef)`, `load_dg::<C>(f)`, `load_with_dg::<Q, C>(f)`; on `FacetSpace` `mass_dg`, `load_dg`, `load_normal_dg` |
+| `max_eigenvalue::<C>(kernel, mass, max_iter, tol)` (removed 2026-12-11: it took the mass as a field, so it could not include a boundary mass) | `ondomathx_toolbox::lal::power_iteration` written in the caller, with `inverse_mass(..).apply`, `mlt_assembled`, `mass_inner(&mass_dg(..), ..)` and `start_vector` |
 
 Rule (TetriX's): `_dg` marks an element-local operation on DG vectors, a
 plain name an assembled one.
@@ -492,6 +494,96 @@ dedicated implementation. This section revises "Method and storage" and
   and the API convergence with `ondomathx-tetrix` are decided in the
   workspace CLAUDE.md, "API convergence" (2026-11-25).
 
+## Design decisions: subdomains and facet spaces (2026-12-11)
+
+Goal: finite-element spaces on a subdomain or on a part of the boundary,
+with operators on them and transfers to and from the domain space. Builds on
+`ondomathx-mesh`'s facet API and selection by indicator (mesh CLAUDE.md,
+"Facets, subdomains and selection").
+
+**Scope.** sem and TetriX never handle surface-only meshes (e.g. a
+triangulated sphere with no volume): a surface is always a part of the
+boundary of a volume mesh the space is built on. `Space<DREF, DGEO, S>`
+(an embedded-manifold space) was considered and rejected: ~70 sites of sem
+plus the GPU crate, a geometry branch in the hottest code, and node matching
+by position for the trace.
+
+**Link to the domain: `ondomathx_toolbox::numbering::DgRestriction`**
+(toolbox, shared with TetriX later). For each copy (DG node) of the small
+space its copy in the domain space (`e_p·nloc_p + i_p`), and, with
+continuous numberings, for each of its DoFs the domain DoF. `restrict::<C>`
+(domain DG → small DG; for a facet space: the trace), `extend_add::<C>` (its
+adjoint, a scatter-add, sequential: two facets of one element share copies),
+`restrict_cg` / `extend_add_cg` on assembled vectors, `parent_copy(k)`,
+`parent_dof(g)`. Built from the two numberings (consistency checked) or by
+compacting the domain's numbering on the copies (sorted: the small numbering
+keeps the domain order).
+
+**Subdomain = an ordinary `Space<D, S>`.**
+- `SpaceBuilder::elements(&[usize])`: the space on these mesh elements only
+  (volume elements, deduplicated, mesh order within each `GeoKind` group as
+  always). With `Numbering::Continuous` the mesh numbering restricted to them
+  (`DgMap::from_numbering` already renumbers the kept DoFs contiguously). All
+  operators, masses, quadratures, `sample` work unchanged.
+- `space.restriction_to(&sub) -> DgRestriction`: matches storage elements
+  through `mesh_element` (panics if `sub` has an element the domain has not);
+  DoF map when both are continuous.
+- Shorthand `space.subspace(&mesh, &sel) -> (Space<D, S>, DgRestriction)`
+  (same numbering kind as `space`, stored node geometry, no declared
+  quadrature; use the builder + `restriction_to` for more).
+- Selection: `mesh.select_elements(D, indicator)` (barycenter rule).
+
+**Surface = `FacetSpace<D, S>`, attached to a volume space.**
+- `space.facet_space(&mesh, &elements) -> (FacetSpace<D, S>, DgRestriction)`,
+  `elements` boundary elements (dimension `D − 1`, e.g.
+  `mesh.select_elements_with_label(D − 1, …)`, after `with_boundary_facets`
+  if the file lacks some); the volume side by `get_parent_facet`. Interfaces
+  (interior facets, two sides) later.
+- Nodes: the volume element's GLL nodes on the facet, in the volume's local
+  order (increasing local index: tensor order of the remaining directions).
+  So the trace is a gather and the facet numbering is the domain's,
+  compacted: no orientation question. Storage `[facet][comp][node]`,
+  `N^(D−1)` nodes per facet. **First version: isotropic shapes only** (all
+  `S::N[d]` equal; panics otherwise); anisotropic shapes need facets grouped
+  by direction.
+- Geometry, computed once from the volume Jacobian at the facet nodes
+  (`map_and_jacobian`: exact trace of the volume map, curved and mapped
+  elements included): with `N̂ = ±e_d` the reference outward normal of the
+  facet, `a = cof(J)·N̂` (Nanson), `ds = |a|`, `n = sign(det J)·a/|a|`;
+  stored per facet node: `xyz`, `n`, `w·ds` (`w` the tensor GLL weight of
+  the facet's directions). The facet space does not borrow the volume space
+  or the mesh afterwards.
+- Label of a facet: its boundary element's label.
+- **Stage A (now):** the vector API (`num_elements`, `num_loc_dofs`,
+  `num_dg_dofs`, `num_dofs`, `sum_shared`, `collect_dg`, `scatter_cg`,
+  `sample`), the geometry (`xyz`, `normal`, `weight_ds`), `mass_dg(coef)`
+  (`c·w·ds`, diagonal: GLL collocation), `load_dg(f(x))`,
+  `load_normal_dg(f(x, n))` (normal fluxes, `∫ g·n v`), and
+  `mlt_add_mass_dg` (`v += α·m·u` nodewise). A Robin or absorbing term in the
+  volume is `extend_add(m · restrict(u))`.
+- **Stage B (later):** a facet engine (gather, `D − 1` derivative sweeps
+  with the parent shape's 1D tables, point kernel, transposed sweeps,
+  scatter) passing the surface gradient `∇_Γu = T (TᵀT)⁻¹ ∂_ref u`
+  (`T = J·[d1, d2]`) in `PointIn::grad`, so the volume kernels apply
+  unchanged (`AcousticStiffness` = Laplace–Beltrami, `Mass`); a normal for
+  kernels that need it. Test: eigenvalues `l(l+1)` on a ball mesh.
+- Tests (stage A): `restrict ∘ extend` on copies, numbering continuity;
+  subdomain = domain when all elements are selected; subdomain operators =
+  the domain's on its elements (DG, bitwise); facet areas (cube faces by
+  label, `Circle` perimeter), `∮ n ds = 0`, divergence theorem
+  `∫ div F = ∮ F·n`, trace of a sampled function = sampled on the facets,
+  Robin energy `⟨extend(m·trace u), u⟩ = ∮ β u²`.
+- **Stage A implemented (2026-12-11).** Toolbox `numbering.rs`
+  (`DgRestriction`, 4 unit tests); sem `space/build.rs`
+  (`SpaceBuilder::elements`), `space/subdomain.rs` (`restriction_to`,
+  `subspace`), `facet.rs` (`FacetSpace`, `Space::facet_space`). Tests
+  `tests/subdomain.rs` (6: the subdomain's samples, stiffness, quadrature
+  loads and masses equal the domain's bitwise on a curved mesh) and
+  `tests/facet_space.rs` (8). The divergence theorem and `∮ n ds = 0` hold
+  to rounding (≤ 2e-15) on the box and on curved Q2 elements with N = 6
+  (polynomial integrands within the GLL degree); the disc's perimeter to
+  1e-8 (mapped geometry).
+
 ## Defaults not covered by the interview (revisit freely)
 - The space is built from any `&impl Mesh` (since step 9) and does not borrow
   it after construction. Attached deformations are supported (mapped
@@ -757,8 +849,9 @@ each step tested before the next:
     curved (`Circle`, exact geometry) meshes, true over-integrated errors.
     - `Space::c_boundary_mask(&mesh, labels)`: `0` at every copy of a
       boundary node, `1` elsewhere; `None` = the topological boundary
-      (Anamesh `get_boundary_faces`), `Some(labels)` = facets of the labelled
-      boundary elements (Anamesh `get_parent_face`, added for this); local
+      (Anamesh `get_boundary_faces`, now `get_boundary_facets`), `Some(labels)`
+      = facets of the labelled boundary elements (Anamesh `get_parent_face`,
+      added for this, now `get_parent_facet`); local
       nodes on a facet by `ReferenceElement::is_on_edge` / `is_on_face`, then
       propagated to every copy by `c_sum_shared`. With the diagonal mass,
       multiplying the update (and the power-iteration closure) by the mask is
@@ -901,6 +994,31 @@ resolve the source (bump of radius 0.05, Ricker ~14 Hz, speed 0.71 along z):
 study 2026-11-21). The square writes every 0.1 (C++: 0.01). The default mesh
 of `acoustic_wave_2d_mesh` is
 `../ondomathx-mesh/assets/Potatoe.msh` (or the first argument).
+`examples/wave_in_ocean.rs` (2026-12-11): port of
+`ocean/Sources/WaveInOcean.cpp`, acoustic–gravity waves in an ocean over a
+sloping seabed (potential φ, 80 × 10 mapped quadrangles, order 4, 13161
+DoFs), the first example on facet spaces: free-surface mass
+`(ρ_s/δ²) M_surface` added to `M`, seabed source `ρ_b ∫ f ψ`, lateral
+damping in a damped leapfrog. 56k steps in 13–15 s.
+- **Reproduction of the C++** (`ocean/Build/Data/test_Phi.*.vtk`, checked
+  2026-12-11 with the C++ coefficients, where `ρ_s` is taken at z = 1 and
+  `ρ_b` at z = 0): 1–7e-9 relative (the 9 digits of the C++ files) on all
+  51 snapshots when run with the C++ time step 8.95461e-3. The example's
+  own power iteration gives λ_max = 4.52545e4, dt = 8.93146e-3 (0.26 %
+  smaller: the C++ ∞-norm iteration stops at 200 iterations and
+  under-estimates λ_max); the snapshots then differ by 1–3e-4 (L2) through
+  the shifted output times.
+- **Since then (user's choice, exact match not required):** the boundary
+  densities are `ρ` at the boundary point (surface mass `∫ ρ/δ² φ ψ`,
+  seabed source `∫ ρ f ψ`), and the power iteration uses the examples'
+  usual tolerance (1e-3, at most 5000 iterations): 33 iterations,
+  λ_max = 4.45553e4 (1.5 % low), dt = 9.00127e-3, still inside the 5 %
+  margin. Difference to the C++ files: 0.4–0.7 % (L2), ≤ 1.9 % (max).
+- **Source moved onto the slope** (2026-12-11): the C++ centre x = 0.6
+  (radius 1) put it on the flat seabed inside the left damping layer
+  (d ≈ 19); probably meant as a fraction of Lx. Now x = 8.2, the middle of
+  the linear slope: support [7.2, 9.2], between the layers. The results no
+  longer compare with the C++ files.
 Elastodynamics examples (2026-11-21), same style (one file each, no shared
 code, output in `out/<example>/`), bump of radius 0.1 on the x component ×
 `Ricker(t, 0.2, 500)`, T = 1, snapshots every 0.1, order 4, 40 × 40 squares and
@@ -941,8 +1059,15 @@ code, output in `out/<example>/`), bump of radius 0.1 on the x component ×
   ~2× larger than the C++ (17 significant digits vs 6).
 
 Later, unordered:
+- **TODO: facet spaces, stage B** (see "Design decisions: subdomains and
+  facet spaces"): the facet engine (`D − 1` derivative sweeps with the
+  parent shape's 1D tables, surface gradient `T (TᵀT)⁻¹ ∂_ref u` in
+  `PointIn::grad`, normal for the kernels that need it), then
+  Laplace–Beltrami (`AcousticStiffness` on a `FacetSpace`), tested by the
+  eigenvalues `l(l+1)` on a ball mesh; interfaces (interior facets, two
+  sides) after that.
 - Boundary conditions: non-homogeneous Dirichlet and boundary sources
-  (`get_parent_face` is there); paraxial ABC (needs Anamesh `get_parent_face`
+  (`get_parent_facet` is there); paraxial ABC (needs `get_parent_facet`
   plus boundary kernels); PML.
 - Physics: anisotropic `Cijkl`, nonlinear (Neo-Hookean) laws.
 - Output: ~~binary VTK~~ (done 2026-11-30, with binary Vizir `.solb`:

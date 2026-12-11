@@ -67,6 +67,42 @@ pub trait Mesh {
         def[..geo_dim].copy_from_slice(&x[..geo_dim]);
     }
 
+    //Selection by an indicator function: the elements of dimension `dim`
+    //whose barycenter x satisfies `indicator(x)`. x is the image of the
+    //reference centroid through the complete element map (get_element_def,
+    //deformation included), as [f64; 3] with z = 0 in 2D. An element cut by
+    //the indicator's interface is decided by its barycenter. With `dim` the
+    //topological dimension: a volume subdomain; with dim − 1: part of the
+    //boundary elements (their volume side by get_parent_facet).
+    //Generic over Fn, an exception to the fn-pointer rule: setup only.
+    fn select_elements<F: Fn(&[f64; 3]) -> bool>(&self, dim: usize, indicator: F) -> Vec<usize>
+    where
+        Self: Sized,
+    {
+        self.select_elements_with_label(dim, |x, _| indicator(x))
+    }
+
+    //As select_elements, the indicator also receiving the element's label.
+    fn select_elements_with_label<F: Fn(&[f64; 3], usize) -> bool>(
+        &self,
+        dim: usize,
+        indicator: F,
+    ) -> Vec<usize>
+    where
+        Self: Sized,
+    {
+        self.get_elements_by_dimension(dim)
+            .into_iter()
+            .filter(|&el| {
+                let element = self.get_element(el);
+                let centroid = element.geometric_element.reference_element.centroid();
+                let mut x = [0.0; 3];
+                self.get_element_def(el, &centroid, &mut x);
+                indicator(&x, element.label)
+            })
+            .collect()
+    }
+
     //Whether the complete map of the element is NOT given by its affine/Q1/Q2
     //geometric nodes alone: an analytic map (e.g. the arms of Circle) or an
     //attached deformation. When false, the map is the Lagrange interpolation

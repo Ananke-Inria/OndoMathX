@@ -73,11 +73,11 @@ Modules: `element`, `engine`, `fields`, `geometry`, `kernels`, `mixed`,
 | `c_sum_shared::<C>(v)` | | Shared-DoF sum: each copy of a shared node gets the sum over its copies (assembly). |
 | `c_multiplicity()` | | Number of copies of each duplicated node. |
 | `sample::<C>(f)` | | Samples `f(x)` at every duplicated node. |
-| `local_mass(coef)` | | Element-local lumped mass `c·w·|det J|`, one value per duplicated node. |
-| `mass_inner::<C>(m, a, b)` | | `Σ m·a·b`: the mass product with `m` from `local_mass`. |
+| `mass_dg(coef)` | | Element-local lumped mass `c·w·|det J|`, one value per duplicated node. |
+| `mass_inner::<C>(m, a, b)` | | `Σ m·a·b`: the mass product with `m` from `mass_dg`. |
 | `scale_by::<C>(diag, v)` | | `v[e][c][node] *= diag[e·NLOC+node]` for every component. |
-| `local_load::<C>(f)` | | Element-local load `F_i = ∫ f φ_i` with the GLL rule. |
-| `local_load_with::<Q, C>(f)` | | Same with the declared quadrature `Q`. |
+| `load_dg::<C>(f)` | | Element-local load `F_i = ∫ f φ_i` with the GLL rule. |
+| `load_with_dg::<Q, C>(f)` | | Same with the declared quadrature `Q`. |
 | `inverse_mass(coef)` | | `InverseMass` of the element-local lumped mass (discontinuous). |
 | `c_inverse_mass(coef)` | | `InverseMass` of the assembled lumped mass (continuous). |
 | `inverse_mass_with::<Q>(coef)` | | `InverseMass` of the element-local mass integrated with `Q` (tensor form `B W⁻¹ Bᵀ`). |
@@ -94,7 +94,7 @@ Modules: `element`, `engine`, `fields`, `geometry`, `kernels`, `mixed`,
 | `mlt_add_batched::<C, W>(…)` | | Same with an explicit batch width `W`. |
 | `c_apply::<C>(kernel, u, out)` | | `out = Σ_shared(K_loc u)`: `mlt_add` (β = 0) then `c_sum_shared`. |
 | `c_start_vector::<C>()` | | Reproducible pseudo-random continuous vector (power-iteration start). |
-| `c_max_eigenvalue::<C>(kernel, mass, …)` | | Largest eigenvalue of `M⁻¹K` by power iteration; returns `EigenEstimate`. |
+| ~~`c_max_eigenvalue::<C>(kernel, mass, …)`~~ | | Removed (2026-12-11): `λ_max(M⁻¹K)` is `ondomathx_toolbox::lal::power_iteration` written in the caller, from `start_vector`, `mlt_assembled`, `inverse_mass` and `mass_inner`. |
 
 ### `SpaceBuilder`
 

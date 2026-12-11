@@ -16,6 +16,7 @@ use ondomathx_sem::{Iso3, Numbering, PointKernel, Space};
 use ondomathx_sem_gpu::{q1_test_cube, GpuSpace, Variant};
 use ondomathx_toolbox::field::{Constant, PerLabel};
 use ondomathx_toolbox::signals::{bump, ricker};
+use ondomathx_toolbox::lal;
 
 const LAMBDA: [(usize, f64); 3] = [(1, 2.0), (2, 4.0), (3, 1.5)];
 const MU: [(usize, f64); 3] = [(1, 1.0), (2, 0.5), (3, 2.0)];
@@ -69,10 +70,18 @@ fn bench<const N: usize, const C: usize>(space: &Space<3, Iso3<N>>, k: &impl Poi
     let density = Constant(1.0);
     let inv = space.inverse_mass(&density);
     let inv_diag = inv.diagonal().unwrap();
-    let eig = space.max_eigenvalue::<C>(k, &density, 5000, 1e-3);
+    let m_dg = space.mass_dg(&density); // the mass per node copy, for ⟨·, ·⟩_M
+    let eig = lal::power_iteration(
+        |y| inv.apply::<C>(y),                     // y ← M⁻¹ y
+        |x, y| space.mlt_assembled::<C>(k, x, y),  // y ← K x
+        |a, b| space.mass_inner::<C>(&m_dg, a, b), // ⟨a, b⟩_M
+        space.start_vector::<C>(),
+        1e-3,
+        5000,
+    );
     let dt = 0.95 * 2.0 / eig.lambda.sqrt();
     let steps = (1.0 / dt).ceil() as usize;
-    let mut source = space.local_load::<C>(|x| {
+    let mut source = space.load_dg::<C>(|x| {
         let mut s = [0.0; C];
         s[0] = bump(x, [0.5, 0.5, 0.5], 0.1, 1.0);
         s
@@ -90,14 +99,13 @@ fn bench<const N: usize, const C: usize>(space: &Space<3, Iso3<N>>, k: &impl Poi
     let t_cpu = t0.elapsed().as_secs_f64();
     println!("step CPU f64: {steps} steps in {t_cpu:.3} s ({:.3} ms/step)", 1e3 * t_cpu / steps as f64);
     let src = gpu.per_node(&source);
-    let (mut hp, mut hn, hk) = (gpu.zeros(), gpu.zeros(), gpu.zeros());
+    let (hu, hw, hk) = (gpu.zeros(), gpu.zeros_per_node(), gpu.zeros());
     gpu.sync();
     let t0 = Instant::now();
     for step in 0..steps {
         let g = ricker(step as f64 * dt, 7.0, 0.2);
-        gpu.mlt_local(&hn, &hk);
-        gpu.leapfrog_update(&hk, &hn, &hp, dt * dt, dt * dt * g, &src);
-        std::mem::swap(&mut hp, &mut hn);
+        gpu.mlt_local(&hu, &hk);
+        gpu.leapfrog_update(&hk, &hu, &hw, dt * dt, dt * dt * g, &src);
     }
     gpu.sync();
     let t = t0.elapsed().as_secs_f64();
@@ -106,7 +114,7 @@ fn bench<const N: usize, const C: usize>(space: &Space<3, Iso3<N>>, k: &impl Poi
         gpu.default_variant(),
         1e3 * t / steps as f64,
         t_cpu / t,
-        rel(&gpu.download(&hn), &un)
+        rel(&gpu.download(&hu), &un)
     );
 }
 

@@ -1,4 +1,4 @@
-//! Volume sources: `Space::local_load` (GLL rule) and `local_load_with`
+//! Volume sources: `Space::load_dg` (GLL rule) and `load_with_dg`
 //! (declared quadrature).
 
 mod common;
@@ -25,10 +25,10 @@ fn lumped_load_is_nodal() {
     let mesh = square(4, 3, true, Some(bending_2d()));
     let space = Space::<2, Iso2<4>>::new(&mesh, Numbering::Continuous);
     let f = |x: [f64; 2]| [x[0].sin() * x[1], 1.0 + x[0] * x[0]];
-    let mut load = space.local_load::<2>(f);
+    let mut load = space.load_dg::<2>(f);
     // f = 1: the local mass.
-    let one = space.local_load::<1>(|_| [1.0]);
-    assert!(max_rel(&one, &space.local_mass(&Constant(1.0))) < 1e-15);
+    let one = space.load_dg::<1>(|_| [1.0]);
+    assert!(max_rel(&one, &space.mass_dg(&Constant(1.0))) < 1e-15);
     space.sum_shared::<2>(&mut load);
     space.inverse_mass(&Constant(2.0)).apply::<2>(&mut load);
     let nodal: Vec<f64> = space.sample::<2>(f).iter().map(|v| v / 2.0).collect();
@@ -37,7 +37,7 @@ fn lumped_load_is_nodal() {
 
 /// `Σ_i F_i = ∫ f` and `⟨F, v⟩ = ∫ f v` (partition of unity, `v` in the
 /// space) with an exact-enough Gauss–Legendre rule; the GLL node rule gives
-/// `local_load`.
+/// `load_dg`.
 #[test]
 fn quadrature_load_integrates() {
     type G = Quad2<Gl<5>, Gl<5>>;
@@ -48,7 +48,7 @@ fn quadrature_load_integrates() {
         .quadrature::<Nodes>(GeoStorage::Store)
         .build();
     let f = |x: [f64; 2]| [x[0] * x[0] * x[1]];
-    let load = space.local_load_with::<G, 1>(f);
+    let load = space.load_with_dg::<G, 1>(f);
     assert!((load.iter().sum::<f64>() - 4.0 / 3.0).abs() < 1e-13);
     // v = x y (in the space): ∫ x³ y² = 4 · 1/3.
     let v = space.sample::<1>(|x| [x[0] * x[1]]);
@@ -56,8 +56,8 @@ fn quadrature_load_integrates() {
     assert!((fv - 4.0 / 3.0).abs() < 1e-13, "{fv}");
     assert!(
         max_rel(
-            &space.local_load_with::<Nodes, 1>(f),
-            &space.local_load::<1>(f)
+            &space.load_with_dg::<Nodes, 1>(f),
+            &space.load_dg::<1>(f)
         ) < 1e-15
     );
 }
@@ -73,7 +73,7 @@ fn forced_leapfrog() {
     let k = AcousticStiffness { rho: Constant(1.0) };
     let im = space.inverse_mass(&Constant(1.0));
     let shape = |x: [f64; 2]| [(PI * x[0]).cos() * (PI * x[1]).cos()];
-    let mut mf = space.local_load::<1>(shape); // M⁻¹F of the spatial profile
+    let mut mf = space.load_dg::<1>(shape); // M⁻¹F of the spatial profile
     space.sum_shared::<1>(&mut mf);
     im.apply::<1>(&mut mf);
     let s = space.sample::<1>(shape);

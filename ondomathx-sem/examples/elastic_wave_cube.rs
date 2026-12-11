@@ -26,6 +26,7 @@ use ondomathx_sem::{Iso3, Numbering, Space, VizirWriter, VtkField, VtkWriter};
 use ondomathx_toolbox::io_vizir::write_sols;
 use ondomathx_toolbox::io_vtk::Encoding;
 use ondomathx_toolbox::signals::{bump, ricker};
+use ondomathx_toolbox::lal;
 
 fn main() {
     // 0. Threads: 10, the performance cores of an M4 Pro. The 4 efficiency
@@ -60,7 +61,15 @@ fn main() {
 
     // 4. The time step: 95 % of the stability limit 2 / √λ_max(M⁻¹K), with
     //    λ_max estimated by power iteration.
-    let eig = space.max_eigenvalue::<3>(&stiffness, &density, 5000, 1e-3);
+    let m_dg = space.mass_dg(&density); // the mass per node copy, for ⟨·, ·⟩_M
+    let eig = lal::power_iteration(
+        |y| inv_mass.apply::<3>(y),                        // y ← M⁻¹ y
+        |x, y| space.mlt_assembled::<3>(&stiffness, x, y), // y ← K x
+        |a, b| space.mass_inner::<3>(&m_dg, a, b),         // ⟨a, b⟩_M
+        space.start_vector::<3>(),
+        1e-3,
+        5000,
+    );
     let dt = 0.95 * 2.0 / eig.lambda.sqrt(); // 95 % of the leapfrog limit 2 / √λ_max
     let t_end = 1.0;
     let steps = (t_end / dt).ceil() as usize;
@@ -71,7 +80,7 @@ fn main() {
 
     // 5. The source f(x) g(t), along x. The load vector F = ∫ f·φ_i is computed
     //    once; `source` = M⁻¹F, so that each step adds dt² g(t) M⁻¹F.
-    let mut source = space.local_load::<3>(|x| [bump(x, [0.5, 0.5, 0.5], 0.1, 1.0), 0.0, 0.0]);
+    let mut source = space.load_dg::<3>(|x| [bump(x, [0.5, 0.5, 0.5], 0.1, 1.0), 0.0, 0.0]);
     space.sum_shared::<3>(&mut source); // assemble: sum the copies of shared nodes
     inv_mass.apply::<3>(&mut source);
 

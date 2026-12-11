@@ -5,13 +5,16 @@
 //! - `geo`: geometry evaluation at a point (`geo_at`, [`Space::map_and_jacobian`]);
 //! - `points`: point sets and quadratures (nodes, declared rules, sweep tables);
 //! - `mass`: masses and loads ([`InverseMass`]);
-//! - `continuous`: the continuous numbering and the `c_` functions that use it.
+//! - `continuous`: the continuous numbering and the `c_` functions that use it;
+//! - `subdomain`: the link to a space on part of the elements
+//!   ([`Space::restriction_to`], [`Space::subspace`]).
 
 mod build;
 mod continuous;
 mod geo;
 mod mass;
 mod points;
+mod subdomain;
 
 pub(crate) use build::QuadEntry;
 pub use build::SpaceBuilder;
@@ -155,6 +158,7 @@ impl<const D: usize, S: Shape<D>> Space<D, S> {
             mesh,
             numbering: Numbering::None,
             node_storage: GeoStorage::Store,
+            elements: None,
             quads: Vec::new(),
             _shape: PhantomData,
         }

@@ -37,7 +37,9 @@ don't commit generated `.msh` files.
 - `reference_elements.rs` — combinatorial + geometric structure of reference cells
   (`VERTEX`, `EDGE`, `TRIANGLE`, `QUADRANGLE`, `TETRAHEDRON`, `HEXAHEDRON`). Owns the
   edge/face orientation maps (`uvw_edge_transform`, `uvw_face_transform`) that the DOF
-  numbering depends on.
+  numbering depends on, and the facet data (`get_nfacets`, `facet_vertexes`,
+  `facet_normal` from the `facet_normals` table, `facet_frame`, `centroid`; see
+  "Facets, subdomains and selection").
 - `geometric_elements.rs` — reference cell + Lagrange shape functions/gradients =
   `GeometricElement`; also stores the Gmsh `msh_id`. Implemented: EDGE2/EDGE3,
   TRIANGLE3/TRIANGLE6, QUADRANGLE4/QUADRANGLE9, TETRAHEDRON4/TETRAHEDRON10,
@@ -169,17 +171,9 @@ and Q2, supports mixed-dimension meshes.
   3D) stays the default; planned: optional explicit `geometric_dimension` and loud
   panics on unsupported (geo, topo) pairs.
 - **Boundary model**: labelled lower-dim elements are THE boundary representation;
-  connect to volumes on demand via `get_parent_face`/`get_parent_edge` (to add):
-
-  ```rust
-  /// For a boundary element (dim = topologic_dimension - 1),
-  /// returns (volume_element_index, local_face_index_in_that_element).
-  pub fn get_parent_face(&self, boundary_el: usize) -> (usize, usize) {
-      let i_face = self.neighbour_faces[boundary_el][0];
-      let [vol_el, local_face] = self.faces_neighbour[i_face][0];
-      (vol_el, local_face)
-  }
-  ```
+  they connect to volumes on demand through the facet API (`get_parent_facet`,
+  see "Facets, subdomains and selection"). A mesh whose boundary elements are
+  incomplete is completed by `with_boundary_facets`.
 
 - **Skeleton numbering**: deferred; sketched as
   `get_skeleton_numbering(face_dof_set)` numbering DOFs on every mesh face
@@ -193,6 +187,105 @@ and Q2, supports mixed-dimension meshes.
   write→read is the identity (nodes, element order, labels, connectivity, internal
   node ordering); `.mesh` write→read preserves the mesh up to element reordering
   (grouped by type; always written as dimension 3 with z = 0 and vertex refs 0).
+
+## Facets, subdomains and selection (decided and implemented 2026-12-03)
+
+**Terminology.** A **facet** is an element's entity of dimension d − 1: an
+edge in 2D, a face in 3D. Names that mean dimension d − 1 say "facet"; "face"
+and "edge" keep their strict meaning (`Face`, `Edge`, `get_neighbour_faces`,
+`faces_neighbour`, `uvw_face_transform`, `DoFSet::dof_on_faces`). Facet indices
+are edge indices in 2D and face indices in 3D.
+
+**Labels of the parametric meshes.** A boundary label is the local facet index
+in the parent element. `Square`: 0 bottom, 1 right, 2 top, 3 left (= C++
+`SquareBndy`). `Cube`: 0 z=0, 1 y=0, 2 x=0, 3 x=lx, 4 y=ly, 5 z=lz (hexahedron
+face table); from C++ `CubeBndy`: 0→0, 1→1, 2 (x=1)→3, 3 (y=1)→4, 4 (x=0)→2,
+5→5. `Circle`: one boundary label 0. Volume label 0 in all three; they create
+all their boundary elements. Parts of the volume or of a boundary are selected
+by indicator (below), not by new labels.
+
+**`ReferenceElement`.** `get_nfacets()`; `facet_vertexes(f)` (local vertices
+in table order; a triangular face: its 3 vertices); `facet_normal(f)` (the
+field `normals` is renamed `facet_normals`: unit outward normal per facet);
+`facet_frame(f) -> (origin, d1, d2)` (uvw = origin + s·d1 + t·d2 maps the
+facet's own reference element onto the facet, the convention of
+`uvw_face_transform`; d2 = 0 for an edge); `centroid()` (mean of the vertices).
+
+**Facet DoFs seen from both sides (checked 2026-12-05).**
+`dof_on_edges[e][o]` / `dof_on_faces[f][o]` (and the `dof_strictly_in_*`
+lists `get_numbering` uses) list a facet's DoFs in the same order from both
+sides, with `o` = `FacetSide::orientation`, **provided `pos_list` visits the
+DoFs of every facet in the order of that facet's frame** (from table vertex 0,
+along table vertex 1 fastest, then towards the last one). Lattice/tensor
+orders, i fastest (sem's GLL points, TetriX), satisfy it: checked on every
+interior facet of `Cube.mesh` P2–P4, Heart P3, hexahedra Q2–Q3, quadrangles
+Q2. Vertex-first orders do not where a facet runs against the vertex numbering
+(quadrangle edge 2 = [3, 2], hexahedron face 4 = [3, 2, 6, 7]): Quad9 order 6
+of 21 interior-facet DoFs mismatched, Hex27 order 36 of 180; tetrahedra are
+not affected (their face tables are increasing). `get_numbering` is correct
+for the orders in use (P2–P5 tetrahedra, Q2–Q4 hexahedra, Heart P4: every copy
+of a global DoF at the same point). A `dof_on_facet` sorting by canonical
+coordinates (independent of `pos_list` order) was written and removed as
+unused (2026-12-03).
+
+**`UnstructuredMesh`: facet topology.**
+- `pub struct FacetSide { element, local, orientation }` (`Copy`, `Ord`):
+  `orientation` is that of the element's local facet relative to the facet's
+  canonical key (`Edge/Face::get_orientation`, what `get_numbering` uses),
+  computed on demand; nothing new is stored.
+- `get_nfacets()`; `get_facet_sides(facet)` (1 side on ∂Ω, 2 inside);
+  `get_parent_facet(boundary_el)` (was `get_parent_face`, first side);
+  `get_boundary_facets()` (was `get_boundary_faces`: every facet with a single
+  volume neighbour, element attached or not); `get_interface_facets(a, b) ->
+  Vec<[FacetSide; 2]>` (facets between volume labels a (side 0) and b).
+- Parametric meshes reach them through `get_unstructured_mesh()` (topology
+  built once), as sem's `boundary_mask` does.
+
+**`UnstructuredMesh::with_boundary_facets(label: Fn(&[f64; 3], usize) ->
+usize) -> UnstructuredMesh`.** A copy with one element of dimension d − 1 for
+every boundary facet that has none. Type: Tet4 → Triangle3, Tet10 → Triangle6,
+Hex8 → Quad4, Hex27 → Quad9; Tri3/Quad4 → Edge2, Tri6/Quad9 → Edge3. Nodes:
+the volume element's nodes on the facet (found by the Lagrange property, no
+node created), so the facet map is the exact trace of the volume map. Outward
+orientation: the vertex order is reversed when the facet's own normal points
+against `facet_normal` ((v1 − v0) × (v3 − v0) in 3D, the tangent turned
+clockwise in 2D: the convention of `Square`/`Cube`). Label: `label(x,
+volume_label)`, x the facet centroid (deformation included). New elements come
+after the existing ones (indices unchanged); nodes and deformation kept; the
+mesh is rebuilt by `new_from_points_and_elements`. Not now:
+`with_interface_facets(a, b, label)` (interior faces between regions).
+
+**`Mesh` trait: selection by indicator (default methods, every mesh).**
+`select_elements(dim, Fn(&[f64; 3]) -> bool)` and
+`select_elements_with_label(dim, Fn(&[f64; 3], usize) -> bool)`: the elements
+of dimension `dim` whose barycenter x (get_element_def at the reference
+centroid: deformation included, exact on curved elements; [f64; 3] with z = 0
+in 2D) satisfies the indicator; `_with_label` also passes the element's own
+label. A cut element is decided by its barycenter (staircase boundary, as in
+C++). `dim` = d: a volume subdomain (C++ `getSubDomainFESpace`); `dim` = d − 1:
+part of the boundary elements, their volume side by `get_parent_facet`.
+Generic over `Fn` (exception to the founding principle: setup only, like
+`set_labels`), `where Self: Sized`.
+
+**Heart.mesh facts (measured 2026-12-03).** 47717 tetrahedra in 4 regions
+(labels 100: 16646, 101: 12831, 102: 4879, 200: 13361); 11288 triangles = its
+10220 boundary faces (complete: `with_boundary_facets` adds none) + 1068 of
+its 1962 faces between regions; the 894 others have no triangle, and Vizir's
+1788 "missing faces" are these, once per side.
+
+**Tests** (`tests/facets.rs`, 8): reference facets (unit outward normals,
+frames onto the facet vertices); interface facets of a cube cut in two labels; for one curved
+element of each of the 8 types, the completed facets are the traces of the
+volume map at non-node points, outward, one per local facet; the completed
+cube boundary has the Cube's node sets, area and orientation (Q1 and Q2);
+the Square's convention; Heart: nothing to add, and without its triangles the
+completion restores the 10220 boundary ones (node sets, labels, outward,
+numbering unchanged); selection agrees between `Square`/`Cube` and their
+unstructured view (with and without a deformation, Q1/Q2, both dimensions),
+by label, and on `Circle`'s curved boundary.
+
+**Later.** `extract(elements) -> (UnstructuredMesh, node_map)` for surface or
+subdomain output; `with_interface_facets`.
 
 ## Status
 
@@ -245,12 +338,9 @@ and Q2, supports mixed-dimension meshes.
 
 ## Open work (roadmap order)
 
-1. ~~**`get_parent_face`**~~ — done (2026-11-20): `UnstructuredMesh::get_parent_face(boundary_el)
-   -> (volume_element, local_facet)` for elements of dimension
-   `topologic_dimension − 1` (edge in 2D, face in 3D), and
-   `get_boundary_faces()` (every facet with a single volume neighbour, labelled
-   or not); `tests/boundary.rs`. Used by LobattoX for homogeneous Dirichlet
-   masks. `get_parent_edge` (edges of 3D meshes) is still open.
+1. ~~**`get_parent_face`**~~ — done (2026-11-20), renamed `get_parent_facet`
+   (2026-12-03, with `get_boundary_facets`; see "Facets, subdomains and
+   selection"). `get_parent_edge` (edges of 3D meshes) is still open.
 2. **Parser rewrite** — `MeshError` with file path + line number instead of unwrap
    panics, `split_whitespace` + `\r` robustness, single-pass reading, and full
    semantic validation (index ranges, counts vs headers, tag consistency).

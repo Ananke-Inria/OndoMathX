@@ -312,6 +312,13 @@ impl GpuSpace {
         f32::from_bytes(&bytes).iter().map(|&x| x as f64).collect()
     }
 
+    /// Zeros, one value per distinct node and component (the increment `w` of
+    /// [`GpuSpace::leapfrog_update`]).
+    pub fn zeros_per_node(&self) -> Handle {
+        let w = vec![0.0f32; self.components() * self.n_unique];
+        self.client.create_from_slice(f32::as_bytes(&w))
+    }
+
     /// A continuous stored vector reduced to one value per distinct node and
     /// component, `[node][comp]` (e.g. the source `M⁻¹F` of the update).
     pub fn per_node(&self, v: &[f64]) -> Handle {
@@ -334,6 +341,18 @@ impl GpuSpace {
         unsafe { BufferArg::from_raw_parts(h.clone(), n) }
     }
 
+    /// `groups` cubes as a grid within the device's limit per dimension
+    /// (65 535 on Metal/wgpu): `(x, y)` with `x·y ≥ groups`. The kernels use
+    /// the linear position (`CUBE_POS`, `ABSOLUTE_POS`) and skip the cubes
+    /// past the end.
+    fn grid(&self, groups: usize) -> CubeCount {
+        let (mx, my, _) = self.client.properties().hardware.max_cube_count;
+        let mx = mx as usize;
+        let y = groups.div_ceil(mx).max(1);
+        assert!(y <= my as usize, "GpuSpace: {groups} cubes exceed the device's grid");
+        CubeCount::Static(groups.div_ceil(y) as u32, y as u32, 1)
+    }
+
     /// `y = K_loc u`, element by element (no shared-DoF sum), queued, in the
     /// [default layout](GpuSpace::default_variant).
     pub fn mlt_local(&self, u: &Handle, y: &Handle) {
@@ -352,7 +371,7 @@ impl GpuSpace {
         let coef = Self::arg(&self.coef, ncoef * self.n_elem);
         let tab = Self::arg(&self.tab, n * n + 2 * n);
         let ne = self.n_elem as u32;
-        let count = CubeCount::Static(ne, 1, 1);
+        let count = self.grid(self.n_elem);
         let (u, y) = (Self::arg(u, len), Self::arg(y, len));
         let hc = variant == Variant::LineHardCoded;
         let node_dim = CubeDim::new_1d((n * n * n) as u32);
@@ -375,20 +394,23 @@ impl GpuSpace {
         };
     }
 
-    /// The leapfrog update from `ku = K_loc uⁿ`, queued: every copy of
-    /// `u_prev` receives `2uⁿ − uⁿ⁻¹ − a·m⁻¹·Σ_copies ku + b·src`
-    /// (`a = dt²`, `b = dt² g(tⁿ)`, `src` from [`GpuSpace::per_node`]).
-    pub fn leapfrog_update(&self, ku: &Handle, u_now: &Handle, u_prev: &Handle, a: f64, b: f64, src: &Handle) {
+    /// The leapfrog update from `ku = K_loc uⁿ`, queued, in the increment
+    /// form ([`update`]): `w ← w − a·m⁻¹·Σ_copies ku + b·src`, then every
+    /// copy of `u` receives `u + w` (`a = dt²`, `b = dt² g(tⁿ)`, `src` from
+    /// [`GpuSpace::per_node`]). The state is `u` (stored vector, `uⁿ` →
+    /// `uⁿ⁺¹`) and `w = uⁿ − uⁿ⁻¹` (one value per distinct node and
+    /// component, [`GpuSpace::zeros_per_node`]; zero for `u′(0) = 0`).
+    pub fn leapfrog_update(&self, ku: &Handle, u: &Handle, w: &Handle, a: f64, b: f64, src: &Handle) {
         let len = self.len();
         let (nu, nc) = (self.n_unique, self.components());
         unsafe {
             update::sum_update::launch_unchecked(
                 &self.client,
-                CubeCount::Static((nu as u32).div_ceil(256), 1, 1),
+                self.grid(nu.div_ceil(256)),
                 CubeDim::new_1d(256),
                 Self::arg(ku, len),
-                Self::arg(u_now, len),
-                Self::arg(u_prev, len),
+                Self::arg(u, len),
+                Self::arg(w, nc * nu),
                 Self::arg(&self.inv_mass, nu),
                 Self::arg(src, nc * nu),
                 Self::arg(&self.offs, nu + 1),

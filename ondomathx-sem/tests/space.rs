@@ -287,7 +287,7 @@ fn check_anisotropic<const D: usize, S: Shape<D>>(
     let n = &S::N[..D];
     let space = Space::<D, S>::new(straight, Numbering::None);
     assert_eq!(space.num_dg_dofs(), space.num_elements() * n.iter().product::<usize>());
-    let m: f64 = space.local_mass(&Constant(1.0)).iter().sum();
+    let m: f64 = space.mass_dg(&Constant(1.0)).iter().sum();
     assert!((m - measure).abs() < 1e-12, "N={n:?}: measure {m}");
     for (d, &nd) in n.iter().enumerate() {
         assert_eq!(space.points_1d(d).len(), nd);

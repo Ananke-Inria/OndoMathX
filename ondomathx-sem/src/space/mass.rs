@@ -95,7 +95,7 @@ impl<const D: usize, S: Shape<D>> Space<D, S> {
     /// For `C`-component vectors `a`, `b`, [`Space::mass_inner`]`(m, a, b)` with
     /// this `m` is the GLL mass product `⟨a, b⟩_M` of the discontinuous space,
     /// and of the continuous space when `a`, `b` are continuous; no assembly.
-    pub fn local_mass(&self, coef: &impl Field<f64>) -> Vec<f64> {
+    pub fn mass_dg(&self, coef: &impl Field<f64>) -> Vec<f64> {
         let nloc = Self::NLOC;
         let mut m = vec![0.0; self.num_dg_dofs()];
         m.par_chunks_mut(nloc).enumerate().for_each(|(e, block)| {
@@ -119,15 +119,15 @@ impl<const D: usize, S: Shape<D>> Space<D, S> {
     /// For a source `f(x)·g(t)`, `F` is computed once; with the lumped mass
     /// `M⁻¹ Σ_shared F` is the nodal value of `f` divided by the mass
     /// coefficient, and a leapfrog step adds `dt²·g(tⁿ)·M⁻¹F`.
-    pub fn local_load<const C: usize>(&self, f: impl Fn([f64; D]) -> [f64; C] + Sync) -> Vec<f64> {
-        self.local_load_with::<S::Nodes, C>(f)
+    pub fn load_dg<const C: usize>(&self, f: impl Fn([f64; D]) -> [f64; C] + Sync) -> Vec<f64> {
+        self.load_with_dg::<S::Nodes, C>(f)
     }
 
     /// Element-local load vector `F_i = ∫ f·φ_i` integrated with the
     /// quadrature `Q` (declared, e.g. over-integrated or the `L²` projection
     /// load of a non-polynomial source, or the node rule `S::Nodes`):
     /// `Σ_q w_q·|det J_q|·f(x_q)·φ_i(x_q)`.
-    pub fn local_load_with<Q: Sweep<D, S>, const C: usize>(
+    pub fn load_with_dg<Q: Sweep<D, S>, const C: usize>(
         &self,
         f: impl Fn([f64; D]) -> [f64; C] + Sync,
     ) -> Vec<f64> {
@@ -165,7 +165,7 @@ impl<const D: usize, S: Shape<D>> Space<D, S> {
     ///
     /// Panics if a mass coefficient is not positive.
     pub fn inverse_mass_dg(&self, coef: &impl Field<f64>) -> InverseMass<D, S> {
-        InverseMass::from_mass(self.local_mass(coef))
+        InverseMass::from_mass(self.mass_dg(coef))
     }
 
     /// Inverse of the assembled lumped mass `Σ_shared c · w · |det J|` of the
@@ -175,7 +175,7 @@ impl<const D: usize, S: Shape<D>> Space<D, S> {
     /// Panics if a mass coefficient is not positive, or without the continuous
     /// numbering.
     pub fn inverse_mass(&self, coef: &impl Field<f64>) -> InverseMass<D, S> {
-        let mut m = self.local_mass(coef);
+        let mut m = self.mass_dg(coef);
         self.sum_shared::<1>(&mut m);
         InverseMass::from_mass(m)
     }

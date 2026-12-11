@@ -91,7 +91,7 @@ fn main() {
 
     // 4. The time step: 95 % of 2 / √ρ(M⁻¹(R + λ K^P)), the spectral radius by
     //    power iteration on that composite operator.
-    let m = disp.local_mass(&density);
+    let m = disp.mass_dg(&density);
     let eig = power_iteration(
         |y| inv_mass.apply::<2>(y),
         |x, y| apply(x, y),
@@ -109,7 +109,7 @@ fn main() {
     );
 
     // 5. The source f(x) g(t), along x: `source` = M⁻¹F, F = ∫ f·φ_i.
-    let mut source = disp.local_load::<2>(|x| [bump(x, [0.5, 0.5], 0.1, 1.0), 0.0]);
+    let mut source = disp.load_dg::<2>(|x| [bump(x, [0.5, 0.5], 0.1, 1.0), 0.0]);
     disp.sum_shared::<2>(&mut source);
     inv_mass.apply::<2>(&mut source);
 

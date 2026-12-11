@@ -11,6 +11,7 @@
 
 pub mod element;
 pub mod engine;
+pub mod facet;
 pub mod geometry;
 pub mod io;
 pub mod kernels;
@@ -21,6 +22,7 @@ pub mod space;
 
 pub use element::operator::{Batch, ElementOperator, PointSet};
 pub use engine::{PointIn, PointKernel, PointOut};
+pub use facet::FacetSpace;
 pub use geometry::{cofactor, det, GeoStorage};
 pub use mixed::Pointwise;
 pub use element::quadrature::{Gl, Gll, Quad2, Quad3, Quadrature, Rule, Sweep};

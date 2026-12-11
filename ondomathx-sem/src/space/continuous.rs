@@ -2,7 +2,7 @@
 //! `ondomathx_toolbox::numbering::DgMap`), the `c_` functions and the DG ↔
 //! global transfers that use it (except `inverse_mass`, in `mass`).
 
-use ondomathx_mesh::mesh::Mesh;
+use ondomathx_mesh::mesh::{FacetSide, Mesh};
 use ondomathx_toolbox::numbering::DgMap;
 
 use crate::element::shape::Shape;
@@ -76,9 +76,9 @@ impl<const D: usize, S: Shape<D>> Space<D, S> {
     /// Dirichlet boundary, `1` elsewhere (all copies of a boundary node).
     ///
     /// `labels = None`: the whole boundary (facets with a single volume
-    /// neighbour, `UnstructuredMesh::get_boundary_faces`); `Some(labels)`: the
+    /// neighbour, `UnstructuredMesh::get_boundary_facets`); `Some(labels)`: the
     /// facets carrying a boundary element (dimension `D − 1`) with one of these
-    /// labels (`UnstructuredMesh::get_parent_face`). `mesh` is the one the
+    /// labels (`UnstructuredMesh::get_parent_facet`). `mesh` is the one the
     /// space was built from (its unstructured view gives the topology).
     ///
     /// With the diagonal mass, the scheme on `V_h ∩ H¹₀` is the full scheme
@@ -87,12 +87,12 @@ impl<const D: usize, S: Shape<D>> Space<D, S> {
     pub fn boundary_mask<M: Mesh>(&self, mesh: &M, labels: Option<&[usize]>) -> Vec<f64> {
         let nloc = Self::NLOC;
         let um = mesh.get_unstructured_mesh();
-        let facets: Vec<(usize, usize)> = match labels {
-            None => um.get_boundary_faces(),
+        let facets: Vec<FacetSide> = match labels {
+            None => um.get_boundary_facets(),
             Some(labels) => labels
                 .iter()
                 .flat_map(|&l| um.get_elements_by_dimension_and_label(l, D - 1))
-                .map(|b| um.get_parent_face(b))
+                .map(|b| um.get_parent_facet(b))
                 .collect(),
         };
         let mut storage = vec![usize::MAX; um.get_nelements()];
@@ -100,7 +100,8 @@ impl<const D: usize, S: Shape<D>> Space<D, S> {
             storage[m] = e;
         }
         let mut on = vec![0.0; self.num_dg_dofs()];
-        for (m, f) in facets {
+        for side in facets {
+            let (m, f) = (side.element, side.local);
             let e = storage[m];
             assert!(
                 e != usize::MAX,

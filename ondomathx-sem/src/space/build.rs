@@ -73,6 +73,7 @@ pub struct SpaceBuilder<'m, const D: usize, S: Shape<D>, M: Mesh> {
     pub(super) mesh: &'m M,
     pub(super) numbering: Numbering,
     pub(super) node_storage: GeoStorage,
+    pub(super) elements: Option<Vec<usize>>,
     pub(super) quads: Vec<(TypeId, &'static str, GeoStorage, EntryBuilder<D, S, M>)>,
     pub(super) _shape: PhantomData<S>,
 }
@@ -82,6 +83,21 @@ impl<const D: usize, S: Shape<D>, M: Mesh> SpaceBuilder<'_, D, S, M> {
     /// [`Numbering::Continuous`]).
     pub fn numbering(mut self, numbering: Numbering) -> Self {
         self.numbering = numbering;
+        self
+    }
+
+    /// Builds the space on these mesh elements only (a subdomain, e.g.
+    /// `mesh.select_elements(D, indicator)`), instead of every volume
+    /// element. Duplicates are ignored; the storage order is the usual one
+    /// (grouped by kind, mesh order within a kind). With
+    /// [`Numbering::Continuous`] the mesh numbering restricted to them,
+    /// renumbered contiguously; [`Space::restriction_to`] links the result to
+    /// the space on the whole mesh.
+    pub fn elements(mut self, elements: &[usize]) -> Self {
+        let mut elements = elements.to_vec();
+        elements.sort_unstable();
+        elements.dedup();
+        self.elements = Some(elements);
         self
     }
 
@@ -121,7 +137,12 @@ impl<const D: usize, S: Shape<D>, M: Mesh> SpaceBuilder<'_, D, S, M> {
     /// another element type, or if the mesh cannot number the shape
     /// continuously (e.g. anisotropic counts on an `UnstructuredMesh`).
     pub fn build(self) -> Space<D, S> {
-        let mut space = Space::construct(self.mesh, self.numbering, self.node_storage);
+        let mut space = Space::construct(
+            self.mesh,
+            self.elements.as_deref(),
+            self.numbering,
+            self.node_storage,
+        );
         for (_, _, storage, make) in self.quads {
             let entry = make(&space, self.mesh, storage);
             space.quads.push(entry);
@@ -169,7 +190,12 @@ impl<const D: usize, S: Shape<D>> Space<D, S> {
     /// Construction (see [`SpaceBuilder::build`]): classify the volume
     /// elements, store them grouped by geometric kind, then build the
     /// numbering and the geometry at the nodes.
-    fn construct<M: Mesh>(mesh: &M, numbering: Numbering, node_storage: GeoStorage) -> Self {
+    fn construct<M: Mesh>(
+        mesh: &M,
+        elements: Option<&[usize]>,
+        numbering: Numbering,
+        node_storage: GeoStorage,
+    ) -> Self {
         Self::check_mesh(mesh);
         let Grouped {
             mesh_elem,
@@ -177,7 +203,7 @@ impl<const D: usize, S: Shape<D>> Space<D, S> {
             affine,
             q1_nodes,
             q2_nodes,
-        } = Self::group_by_kind(Self::classify_elements(mesh));
+        } = Self::group_by_kind(Self::classify_elements(mesh, elements));
         let labels = mesh_elem
             .iter()
             .map(|&m| mesh.get_element(m).label)
@@ -231,10 +257,31 @@ impl<const D: usize, S: Shape<D>> Space<D, S> {
         );
     }
 
-    /// The geometric map of every volume element, in mesh order.
-    fn classify_elements<M: Mesh>(mesh: &M) -> Vec<(usize, ElementMap<D>)> {
-        let volume = mesh.get_elements_by_dimension(D);
-        assert!(!volume.is_empty(), "the mesh has no volume elements");
+    /// The geometric map of every volume element (or of `elements`, sorted),
+    /// in mesh order.
+    fn classify_elements<M: Mesh>(
+        mesh: &M,
+        elements: Option<&[usize]>,
+    ) -> Vec<(usize, ElementMap<D>)> {
+        let volume = match elements {
+            None => mesh.get_elements_by_dimension(D),
+            Some(elements) => {
+                for &m in elements {
+                    assert!(m < mesh.get_nelements(), "element {m} is not in the mesh");
+                    let dim = mesh
+                        .get_element(m)
+                        .geometric_element
+                        .reference_element
+                        .get_dim();
+                    assert_eq!(dim, D, "element {m} is not a volume element");
+                }
+                elements.to_vec()
+            }
+        };
+        assert!(
+            !volume.is_empty(),
+            "no volume element to build the space on"
+        );
         let [(q1_ge, q1_perm), (_, q2_perm)] = Self::geometric_elements();
         // 3^D tensor reference nodes of a Q2 element: Q1 test of the
         // classification, affine test of mapped elements.

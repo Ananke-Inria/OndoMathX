@@ -10,7 +10,9 @@
 //!   `M⁻¹K`, the fused update `axpby_diag` of explicit schemes.
 //! * [`numbering`] — [`numbering::DgMap`], the map between per-element (DG)
 //!   storage and the global DoFs: assembly, averages, scatter, shared-DoF
-//!   sum, inverse lumped mass.
+//!   sum, inverse lumped mass; [`numbering::DgRestriction`], the link
+//!   between a space on part of a domain (subdomain, facets) and the
+//!   domain space.
 //! * [`signals`] — source signals: Ricker wavelet, Gaussian, C∞ bump.
 //! * [`io_vtk`], [`io_vizir`] — the file formats of the writers: legacy VTK
 //!   unstructured grids, Vizir high-order solutions (`HOSolAt…`).

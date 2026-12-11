@@ -1,13 +1,13 @@
 mod common;
 
 use common::*;
-use ondomathx_toolbox::field::{Constant, PerLabel};
+use ondomathx_toolbox::field::{Constant, Field, PerLabel};
 use ondomathx_sem::kernels::{AcousticStiffness, IsotropicElastic};
 use ondomathx_sem::{
     Iso2, Iso3, Numbering, PointKernel, Shape, Space, VtkField, VtkWriter,
 };
 use nalgebra::DMatrix;
-use ondomathx_toolbox::lal::dot;
+use ondomathx_toolbox::lal::{self, dot};
 
 /// Largest generalized eigenvalue of `(K, M)` by a dense solve: the continuous
 /// basis is one indicator vector per global node (the shared-DOF sum of a unit
@@ -82,18 +82,18 @@ fn dense_lambda_max_of<const D: usize, S: Shape<D>, const C: usize>(
 }
 
 #[test]
-fn local_mass_and_mass_inner() {
+fn mass_dg_and_mass_inner() {
     // f = (x, y(1 + 0.3x)) on [0,2]×[0,1]: area ∫ (1 + 0.3x) = 2.6.
     let mesh = square(4, 3, false, Some(bilinear_2d()));
     let space = Space::<2, Iso2<3>>::new(&mesh, Numbering::Continuous);
-    let m = space.local_mass(&Constant(1.0));
+    let m = space.mass_dg(&Constant(1.0));
     assert!((m.iter().sum::<f64>() - 2.6).abs() < 1e-12);
     // L² norm of u = x on the straight square: ∫ x² = 8/3 (exact for P ≥ 2).
     let space = Space::<2, Iso2<3>>::new(&square(4, 3, false, None), Numbering::Continuous);
-    let m = space.local_mass(&Constant(1.0));
+    let m = space.mass_dg(&Constant(1.0));
     let u = space.sample::<1>(|x| [x[0]]);
     assert!((space.mass_inner::<1>(&m, &u, &u) - 8.0 / 3.0).abs() < 1e-12);
-    // Two components add up; inverse_mass_dg is 1/Σ_shared(local_mass).
+    // Two components add up; inverse_mass_dg is 1/Σ_shared(mass_dg).
     let u2 = space.sample::<2>(|x| [x[0], 1.0]);
     assert!((space.mass_inner::<2>(&m, &u2, &u2) - (8.0 / 3.0 + 2.0)).abs() < 1e-12);
     let mut ms = m.clone();
@@ -189,8 +189,30 @@ fn axpby_diag_fuses_the_inverse_mass() {
     assert_eq!(fused, hand);
 }
 
+/// `λ_max(M⁻¹K)` by the toolbox's power iteration from sem's parts: the
+/// assembled operator, the inverse lumped mass, the mass product and the
+/// start vector (what the examples write).
+fn lambda_max<const D: usize, const C: usize, S: Shape<D>>(
+    space: &Space<D, S>,
+    k: &impl PointKernel<D, C>,
+    mass: &impl Field<f64>,
+    max_iter: usize,
+    tol: f64,
+) -> lal::EigenEstimate {
+    let m_dg = space.mass_dg(mass);
+    let inv = space.inverse_mass(mass);
+    lal::power_iteration(
+        |y| inv.apply::<C>(y),
+        |x, y| space.mlt_assembled::<C>(k, x, y),
+        |a, b| space.mass_inner::<C>(&m_dg, a, b),
+        space.start_vector::<C>(),
+        tol,
+        max_iter,
+    )
+}
+
 #[test]
-fn max_eigenvalue_matches_dense() {
+fn power_iteration_matches_dense() {
     // Acoustics, two materials, curved Q2.
     let mesh = square(2, 2, true, Some(bending_2d()));
     let mut mesh = mesh;
@@ -200,8 +222,8 @@ fn max_eigenvalue_matches_dense() {
     let rho = PerLabel::from_pairs(&[(1, 1.0), (2, 3.0)]);
     let k = AcousticStiffness { rho };
     let mass = Constant(0.5);
-    let exact = dense_lambda_max(&space, &k, &space.local_mass(&mass));
-    let est = space.max_eigenvalue::<1>(&k, &mass, 20_000, 1e-14);
+    let exact = dense_lambda_max(&space, &k, &space.mass_dg(&mass));
+    let est = lambda_max::<2, 1, _>(&space, &k, &mass, 20_000, 1e-14);
     assert!(
         est.lambda <= exact * (1.0 + 1e-12),
         "{} > {exact}",
@@ -223,8 +245,8 @@ fn max_eigenvalue_matches_dense() {
         mu: Constant(1.0),
     };
     let mass = Constant(1.5);
-    let exact = dense_lambda_max(&space, &k, &space.local_mass(&mass));
-    let est = space.max_eigenvalue::<2>(&k, &mass, 20_000, 1e-14);
+    let exact = dense_lambda_max(&space, &k, &space.mass_dg(&mass));
+    let est = lambda_max::<2, 2, _>(&space, &k, &mass, 20_000, 1e-14);
     assert!(
         (est.lambda - exact).abs() < 1e-8 * exact,
         "{} vs {exact}",
@@ -333,7 +355,7 @@ fn power_iteration_on_a_composite_operator() {
         inv_mp.apply::<1>(&mut p);
         sp.mlt_add_mixed_dg::<DispRule, 1, 2, _>(&su, &div_t, &p, y, lambda);
     };
-    let m = su.local_mass(&rho);
+    let m = su.mass_dg(&rho);
     let inv_m = su.inverse_mass(&rho);
     let exact = dense_lambda_max_of::<2, _, 2>(&su, local, &m);
     let est = power_iteration(
@@ -359,6 +381,6 @@ fn power_iteration_on_a_composite_operator() {
         est.n_iter
     );
     // λ dominates: the spectrum is far above the elastic one.
-    let elastic = su.max_eigenvalue::<2>(&r, &rho, 50_000, 1e-12).lambda;
+    let elastic = lambda_max::<2, 2, _>(&su, &r, &rho, 50_000, 1e-12).lambda;
     assert!(exact > 10.0 * elastic, "{exact} vs elastic {elastic}");
 }

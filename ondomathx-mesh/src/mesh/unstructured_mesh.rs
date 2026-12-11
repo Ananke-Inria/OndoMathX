@@ -7,6 +7,31 @@ pub use crate::diffeomorphism::*;
 pub use crate::mesh::*;
 pub use crate::topology::*;
 
+/// One side of a facet (an edge of a 2D mesh, a face of a 3D mesh): the
+/// volume element, the facet's local index in it (local edge in 2D, local face
+/// in 3D), and the orientation of that local facet relative to the facet's
+/// canonical key (`Edge/Face::get_orientation`, the orientation
+/// `get_numbering` uses).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FacetSide {
+    pub element: usize,
+    pub local: usize,
+    pub orientation: usize,
+}
+
+//The geometric element of the facets of a volume element.
+fn facet_geometric_element(geo: &GeometricElement) -> &'static GeometricElement {
+    match geo.msh_id {
+        2 | 3 => &EDGE2,    //TRIANGLE3, QUADRANGLE4
+        9 | 10 => &EDGE3,   //TRIANGLE6, QUADRANGLE9
+        4 => &TRIANGLE3,    //TETRAHEDRON4
+        11 => &TRIANGLE6,   //TETRAHEDRON10
+        5 => &QUADRANGLE4,  //HEXAHEDRON8
+        12 => &QUADRANGLE9, //HEXAHEDRON27
+        id => panic!("no facet element for the geometric element of msh id {id}"),
+    }
+}
+
 #[derive(Default, Debug)]
 pub struct UnstructuredMesh {
     elements: Vec<MeshElement>,
@@ -256,37 +281,231 @@ impl UnstructuredMesh {
         &self.neighbour_vertexes[element_index]
     }
 
-    /// For a boundary element (dimension `topologic_dimension − 1`: an edge in
-    /// 2D, a face in 3D), its parent volume element and the local index of the
-    /// boundary element in it (local edge in 2D, local face in 3D):
-    /// `(volume_element_index, local_facet_index)`. The parent is the first
-    /// volume neighbour of the facet (the only one on the boundary).
-    pub fn get_parent_face(&self, boundary_el: usize) -> (usize, usize) {
-        let dim = self.topologic_dimension;
-        assert!(dim == 2 || dim == 3, "get_parent_face needs a 2D or 3D mesh");
-        let el_dim = self.elements[boundary_el].geometric_element.reference_element.get_dim();
-        assert_eq!(el_dim, dim - 1, "element {boundary_el} is not of dimension {}", dim - 1);
-        let [vol, local] = if dim == 2 {
-            self.edges_neighbour[self.neighbour_edges[boundary_el][0]][0]
-        } else {
-            self.faces_neighbour[self.neighbour_faces[boundary_el][0]][0]
-        };
-        (vol, local)
+    //Facets ///////////////////////////////////////////////////////////////
+    //A facet is an entity of dimension topologic_dimension − 1: an edge of a
+    //2D mesh, a face of a 3D mesh. Facet indices are the edge indices
+    //(get_neighbour_edges) in 2D and the face indices (get_neighbour_faces) in
+    //3D.
+
+    //(for each element, its facets; for each facet, its volume neighbours)
+    fn facet_tables(&self, caller: &str) -> (&[Vec<usize>], &[Vec<[usize; 2]>]) {
+        match self.topologic_dimension {
+            2 => (&self.neighbour_edges, &self.edges_neighbour),
+            3 => (&self.neighbour_faces, &self.faces_neighbour),
+            d => panic!("{caller} needs a 2D or 3D mesh, not dimension {d}"),
+        }
     }
 
-    /// The topological boundary: every facet (edge in 2D, face in 3D) of a
-    /// volume element with no other volume neighbour, as
-    /// `(volume_element_index, local_facet_index)`, whether or not a boundary
-    /// element is attached to it.
-    pub fn get_boundary_faces(&self) -> Vec<(usize, usize)> {
+    fn facet_side(&self, element: usize, local: usize) -> FacetSide {
+        let orientation = if self.topologic_dimension == 2 {
+            self.elements[element].get_edge(local).get_orientation()
+        } else {
+            self.elements[element].get_face(local).get_orientation()
+        };
+        FacetSide {
+            element,
+            local,
+            orientation,
+        }
+    }
+
+    /// Number of facets (edges of a 2D mesh, faces of a 3D mesh).
+    pub fn get_nfacets(&self) -> usize {
+        self.facet_tables("get_nfacets").1.len()
+    }
+
+    /// The volume elements on each side of facet `facet`: one on the
+    /// boundary, two inside the domain.
+    pub fn get_facet_sides(&self, facet: usize) -> Vec<FacetSide> {
+        let (_, facets_neighbour) = self.facet_tables("get_facet_sides");
+        facets_neighbour[facet]
+            .iter()
+            .map(|&[element, local]| self.facet_side(element, local))
+            .collect()
+    }
+
+    /// For an element of dimension `topologic_dimension − 1` (an edge in 2D,
+    /// a face in 3D), the volume element it is a facet of: its first volume
+    /// neighbour (the only one on the boundary).
+    pub fn get_parent_facet(&self, boundary_el: usize) -> FacetSide {
+        let (neighbour_facets, facets_neighbour) = self.facet_tables("get_parent_facet");
         let dim = self.topologic_dimension;
-        assert!(dim == 2 || dim == 3, "get_boundary_faces needs a 2D or 3D mesh");
-        let neighbours = if dim == 2 { &self.edges_neighbour } else { &self.faces_neighbour };
-        neighbours
+        let el_dim = self.elements[boundary_el]
+            .geometric_element
+            .reference_element
+            .get_dim();
+        assert_eq!(
+            el_dim,
+            dim - 1,
+            "element {boundary_el} is not of dimension {}",
+            dim - 1
+        );
+        let [element, local] = facets_neighbour[neighbour_facets[boundary_el][0]][0];
+        self.facet_side(element, local)
+    }
+
+    /// The topological boundary: every facet with a single volume neighbour,
+    /// whether or not an element of dimension `topologic_dimension − 1` is
+    /// attached to it.
+    pub fn get_boundary_facets(&self) -> Vec<FacetSide> {
+        let (_, facets_neighbour) = self.facet_tables("get_boundary_facets");
+        facets_neighbour
             .iter()
             .filter(|n| n.len() == 1)
-            .map(|n| (n[0][0], n[0][1]))
+            .map(|n| self.facet_side(n[0][0], n[0][1]))
             .collect()
+    }
+
+    /// The facets between a volume element of label `a` (side 0) and one of
+    /// label `b` (side 1).
+    pub fn get_interface_facets(&self, a: usize, b: usize) -> Vec<[FacetSide; 2]> {
+        let (_, facets_neighbour) = self.facet_tables("get_interface_facets");
+        let mut interface = Vec::new();
+        for n in facets_neighbour.iter().filter(|n| n.len() == 2) {
+            let s0 = self.facet_side(n[0][0], n[0][1]);
+            let s1 = self.facet_side(n[1][0], n[1][1]);
+            let (l0, l1) = (
+                self.elements[s0.element].label,
+                self.elements[s1.element].label,
+            );
+            if (l0, l1) == (a, b) {
+                interface.push([s0, s1]);
+            } else if (l0, l1) == (b, a) {
+                interface.push([s1, s0]);
+            }
+        }
+        interface
+    }
+
+    /// A copy of the mesh with one element of dimension
+    /// `topologic_dimension − 1` added for every boundary facet that has none.
+    ///
+    /// - Type: Tet4 → Triangle3, Tet10 → Triangle6, Hex8 → Quad4,
+    ///   Hex27 → Quad9; in 2D, Tri3/Quad4 → Edge2, Tri6/Quad9 → Edge3.
+    /// - Nodes: those of the volume element on the facet (no node is created),
+    ///   so the facet's map is the exact trace of the volume element's map.
+    /// - Orientation: outward, the convention of the parametric meshes
+    ///   ((v1 − v0) × (v3 − v0) in 3D; the outward normal is the tangent
+    ///   turned clockwise in 2D).
+    /// - Label: `label(x, volume_label)`, x the facet centroid (deformation
+    ///   included), `volume_label` that of the volume element.
+    ///
+    /// The new elements come after the existing ones (existing indices
+    /// unchanged); the nodes and the attached deformation are kept.
+    pub fn with_boundary_facets<F: Fn(&[f64; 3], usize) -> usize>(
+        &self,
+        label: F,
+    ) -> UnstructuredMesh {
+        let (neighbour_facets, facets_neighbour) = self.facet_tables("with_boundary_facets");
+        let mut has_element = vec![false; facets_neighbour.len()];
+        for &el in &self.elements_by_dim[self.topologic_dimension - 1] {
+            has_element[neighbour_facets[el][0]] = true;
+        }
+        let mut elements = self.elements.clone();
+        for (k, n) in facets_neighbour.iter().enumerate() {
+            if n.len() == 1 && !has_element[k] {
+                elements.push(self.boundary_facet_element(n[0][0], n[0][1], &label));
+            }
+        }
+        UnstructuredMesh::new_from_points_and_elements(
+            self.nodes.clone(),
+            elements,
+            self.deformation.clone(),
+        )
+    }
+
+    //The element of dimension dim − 1 on local facet `local` of volume
+    //element `vol` (see with_boundary_facets).
+    fn boundary_facet_element<F: Fn(&[f64; 3], usize) -> usize>(
+        &self,
+        vol: usize,
+        local: usize,
+        label: &F,
+    ) -> MeshElement {
+        let element = &self.elements[vol];
+        let geo = element.geometric_element;
+        let reference = geo.reference_element;
+        let facet_geo = facet_geometric_element(geo);
+        let facet_reference = facet_geo.reference_element;
+        let is_3d = reference.get_dim() == 3;
+
+        //Frame of the facet for a vertex order: uvw = origin + s·d1 + t·d2.
+        let frame = |v: &[usize]| {
+            let origin = reference.vertexes[v[0]];
+            let d1 = crate::vec_diff!(reference.vertexes[v[1]], origin);
+            let d2 = if is_3d {
+                crate::vec_diff!(reference.vertexes[v[v.len() - 1]], origin)
+            } else {
+                [0.0; 3]
+            };
+            (origin, d1, d2)
+        };
+
+        //Vertex order: reversed when the facet's own normal points inward.
+        let mut v = reference.facet_vertexes(local).to_vec();
+        let (_, d1, d2) = frame(&v);
+        let own_normal = if is_3d {
+            [
+                d1[1] * d2[2] - d1[2] * d2[1],
+                d1[2] * d2[0] - d1[0] * d2[2],
+                d1[0] * d2[1] - d1[1] * d2[0],
+            ]
+        } else {
+            [d1[1], -d1[0], 0.0]
+        };
+        if crate::vec_sp!(own_normal, reference.facet_normal(local)) < 0.0 {
+            if v.len() == 2 {
+                v.swap(0, 1);
+            } else {
+                v[1..].reverse();
+            }
+        }
+        let (origin, d1, d2) = frame(&v);
+        let to_volume = |p: &[f64; 3]| -> [f64; 3] {
+            [
+                origin[0] + p[0] * d1[0] + p[1] * d2[0],
+                origin[1] + p[0] * d1[1] + p[1] * d2[1],
+                origin[2] + p[0] * d1[2] + p[1] * d2[2],
+            ]
+        };
+
+        //Nodes of the facet element: the position of each in the facet's
+        //reference element (a vertex, an edge midpoint or the centroid, found
+        //by the Lagrange property), then the volume node at its image.
+        let mut candidates: Vec<[f64; 3]> = facet_reference.vertexes.to_vec();
+        for e in facet_reference.edges {
+            let (a, b) = (
+                facet_reference.vertexes[e[0]],
+                facet_reference.vertexes[e[1]],
+            );
+            candidates.push([
+                0.5 * (a[0] + b[0]),
+                0.5 * (a[1] + b[1]),
+                0.5 * (a[2] + b[2]),
+            ]);
+        }
+        candidates.push(facet_reference.centroid());
+        let indexes = (0..facet_geo.nshape_functions)
+            .map(|k| {
+                let p = candidates
+                    .iter()
+                    .find(|p| crate::eq!((facet_geo.shape_functions[k])(&p[..]), 1.0))
+                    .expect("facet node not at a vertex, edge midpoint or centroid");
+                let uvw = to_volume(p);
+                let j = (0..geo.nshape_functions)
+                    .find(|&j| crate::eq!((geo.shape_functions[j])(&uvw), 1.0))
+                    .expect("no node of the volume element at a facet node");
+                element.indexes[j]
+            })
+            .collect();
+
+        let mut x = [0.0; 3];
+        self.get_element_def(vol, &to_volume(&facet_reference.centroid()), &mut x);
+        MeshElement {
+            geometric_element: facet_geo,
+            label: label(&x, element.label),
+            indexes,
+        }
     }
 
     pub fn get_neighbour_edges(&self, element_index: usize) -> &[usize] {

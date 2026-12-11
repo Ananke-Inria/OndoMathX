@@ -7,19 +7,19 @@
 //! uⁿ⁺¹ = 2uⁿ − uⁿ⁻¹ + dt² a
 //! ```
 //! with `dt = 0.95 · 2 / √λ_max(M⁻¹K)` (95 % of the leapfrog limit, `λ_max`
-//! from [`Space::max_eigenvalue`] or `ondomathx_toolbox::lal::power_iteration`);
+//! from `ondomathx_toolbox::lal::power_iteration` with [`Space::start_vector`],
+//! `mlt_assembled`, `InverseMass::apply` and [`Space::mass_inner`]);
 //! [`Space::axpby_diag`] does `M⁻¹` and the update in one pass, after
 //! `mlt_assembled`. For continuous vectors the
 //! duplicated storage needs no assembly to evaluate energies:
 //! `⟨K u, w⟩ = dot(K_loc u, w)` with `K_loc u` from [`Space::mlt_dg`] and
 //! `dot` from `ondomathx_toolbox::lal`, and
-//! `⟨u, w⟩_M = mass_inner(local_mass, u, w)`.
+//! `⟨u, w⟩_M = mass_inner(mass_dg, u, w)`.
 
-use ondomathx_toolbox::lal::{self, EigenEstimate};
+use ondomathx_toolbox::lal;
 use rayon::prelude::*;
 
 use crate::engine::PointKernel;
-use ondomathx_toolbox::field::Field;
 use crate::element::shape::Shape;
 use crate::space::Space;
 
@@ -72,9 +72,9 @@ impl<const D: usize, S: Shape<D>> Space<D, S> {
     }
 
     /// `Σ_dup m · a·b` over the duplicated nodes and the `C` components. With
-    /// `m` from [`Space::local_mass`] this is the GLL mass product `⟨a, b⟩_M` of
+    /// `m` from [`Space::mass_dg`] this is the GLL mass product `⟨a, b⟩_M` of
     /// the discontinuous space, and of the continuous space for continuous
-    /// `a`, `b` (`local_mass(&Constant(1.0))` gives the L² product). Never uses
+    /// `a`, `b` (`mass_dg(&Constant(1.0))` gives the L² product). Never uses
     /// the numbering.
     pub fn mass_inner<const C: usize>(&self, m: &[f64], a: &[f64], b: &[f64]) -> f64 {
         let nloc = Self::NLOC;
@@ -100,8 +100,9 @@ impl<const D: usize, S: Shape<D>> Space<D, S> {
 
     /// Fixed pseudo-random continuous `C`-component vector (a hash of the copy
     /// index, averaged over the copies): rough, so rich in the high modes,
-    /// and reproducible. The start of [`Space::max_eigenvalue`]. Panics
-    /// without the continuous numbering.
+    /// and reproducible: the start of the power iteration for `λ_max(M⁻¹K)`
+    /// (`ondomathx_toolbox::lal::power_iteration`). Panics without the
+    /// continuous numbering.
     pub fn start_vector<const C: usize>(&self) -> Vec<f64> {
         let n = self.num_dg_dofs() * C;
         let nloc = Self::NLOC;
@@ -124,31 +125,6 @@ impl<const D: usize, S: Shape<D>> Space<D, S> {
             }
         });
         x
-    }
-
-    /// Largest eigenvalue of `M⁻¹K` on the continuous space by power iteration,
-    /// `K` the operator of `kernel` and `M` the lumped mass of coefficient
-    /// `mass`: `ondomathx_toolbox::lal::power_iteration` from
-    /// [`Space::start_vector`], with `K x = Σ_shared(K_loc x)`, the inverse
-    /// lumped mass and the GLL mass product. Panics without the continuous
-    /// numbering.
-    pub fn max_eigenvalue<const C: usize>(
-        &self,
-        kernel: &impl PointKernel<D, C>,
-        mass: &impl Field<f64>,
-        max_iter: usize,
-        rtol: f64,
-    ) -> EigenEstimate {
-        let m = self.local_mass(mass);
-        let inv_m = self.inverse_mass(mass);
-        lal::power_iteration(
-            |y| inv_m.apply::<C>(y),
-            |x, y| self.mlt_assembled::<C>(kernel, x, y),
-            |a, b| self.mass_inner::<C>(&m, a, b),
-            self.start_vector::<C>(),
-            rtol,
-            max_iter,
-        )
     }
 }
 

@@ -114,7 +114,7 @@ fn sem_case<const C: usize>(name: &str, n_el: usize, kernel: &impl PointKernel<3
     let density = Constant(1.0);
     let inv_diag = space.inverse_mass(&density).diagonal().unwrap().to_vec();
     let mut mass = vec![0.0; map.num_dofs()];
-    map.collect_dg::<1>(&space.local_mass(&density), &mut mass);
+    map.collect_dg::<1>(&space.mass_dg(&density), &mut mass);
 
     // Inputs: a continuous u, K_loc u (unassembled), a source, u_prev.
     let mut u: Vec<f64> = (0..n).map(|i| ((i as f64) * 1e-3).sin()).collect();

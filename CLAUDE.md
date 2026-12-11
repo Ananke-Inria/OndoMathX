@@ -213,8 +213,10 @@ working directory (tested: bare names fail from the parent directory, load
 from the files' one). Now (user's choice): `.sols` files list **bare file
 names**, the 3D examples (heart, the three cubes) write `default.vizir` with
 `Checksurf 1` next to their output, and the runs end with `cd <dir> && vizir4
--in <mesh> -sol <first>.00000.sol -sols <name>.sols`. Heart mesh: 1788 of its
-boundary faces are missing from its `Triangles`; Vizir adds them.
+-in <mesh> -sol <first>.00000.sol -sols <name>.sols`. Heart mesh: Vizir adds 1788
+faces, the 894 faces between its regions that have no triangle, once per side
+(its boundary triangles are complete; corrected 2026-12-03, see
+`ondomathx-mesh/CLAUDE.md`, "Heart.mesh facts").
 
 Binary output (2026-11-30, the user's choices: legacy binary VTK, an
 encoding enum, binary in the large examples only, Vizir in the same pass):
@@ -261,5 +263,6 @@ and what acts on one element), `space` (finite-element spaces).
 
 The convergence plan (D1–D11) is complete. Not decided: `Field` coefficients for TetriX; the names of the mass
 builders (TetriX `assemble_mass(&mut mass, α)` global-size, sem
-`local_mass(coef)` per copy, `inverse_mass(coef)`); test meshes in the
+`mass_dg(coef)` per copy (was `local_mass`, renamed 2026-12-11 by the `_dg`
+rule, with `load_dg`, `load_with_dg`), `inverse_mass(coef)`); test meshes in the
 toolbox.

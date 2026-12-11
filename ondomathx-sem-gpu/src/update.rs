@@ -1,13 +1,24 @@
 //! The shared-DoF sum fused with the leapfrog update, one thread per distinct
 //! node `g` (on the GPU this beats two passes; on the CPU it does not, see
-//! the `ondomathx-sem` design record):
+//! the `ondomathx-sem` design record). Common code with
+//! `ondomathx-tetrix-gpu`, to move to the toolbox.
+//!
+//! The leapfrog scheme `uⁿ⁺¹ = 2uⁿ − uⁿ⁻¹ + Δⁿ` in its **increment form**,
+//! with `w = uⁿ − uⁿ⁻¹` (one value per distinct node and component):
 //! ```text
-//! s = Σ_copies (K_loc uⁿ),   uⁿ⁺¹ = 2uⁿ − uⁿ⁻¹ − a·m⁻¹·s + b·src,
+//! s = Σ_copies (K_loc uⁿ),   Δⁿ = −a·m⁻¹·s + b·src,
+//! wⁿ⁺¹ = wⁿ + Δⁿ,            uⁿ⁺¹ = uⁿ + wⁿ⁺¹   (written to every copy),
 //! ```
-//! written to every copy (into `u_prev`), with `a = dt²`, `b = dt² g(tⁿ)`,
-//! `m⁻¹` and `src = M⁻¹F` one value per distinct node (and component). For
-//! `nc` components (1 acoustic, 3 elastic), `copies[p]` is the component-0
-//! index `e·nc·nl + node` of copy `p`, the copies of `g` at
+//! `a = dt²`, `b = dt² g(tⁿ)`, `m⁻¹` and `src = M⁻¹F` one value per distinct
+//! node (and component). The same iterates as `2uⁿ − uⁿ⁻¹ + Δⁿ` in exact
+//! arithmetic; in f32, `w` (≈ dt·∂u/∂t, small next to `u`) keeps its own
+//! precision instead of being the difference of two rounded states, and `Δ`
+//! (≈ dt²·∂²u/∂t²) is added to a number of its size: on TetriX's heart
+//! (8 491 steps) the drift from f64 drops from 1.1·10⁻² to ~10⁻⁶ (see the
+//! design record).
+//!
+//! For `nc` components (1 acoustic, 3 elastic), `copies[p]` is the
+//! component-0 index `e·nc·nl + node` of copy `p`, the copies of `g` at
 //! `offs[g]..offs[g+1]` (at most 8: hexahedra).
 
 use cubecl::prelude::*;
@@ -16,8 +27,8 @@ use cubecl::prelude::*;
 #[allow(clippy::too_many_arguments)]
 pub fn sum_update(
     ku: &[f32],
-    u_now: &[f32],
-    u_prev: &mut [f32],
+    u: &mut [f32],
+    w: &mut [f32],
     inv_mass: &[f32],
     src: &[f32],
     offs: &[u32],
@@ -45,10 +56,11 @@ pub fn sum_update(
             for p in 0..m {
                 s += ku[idx[p] + c * nl];
             }
-            let ic = i0 + c * nl;
-            let v = 2.0f32 * u_now[ic] - u_prev[ic] - am * s + b * src[g * nc + c];
+            let wg = w[g * nc + c] - am * s + b * src[g * nc + c];
+            w[g * nc + c] = wg;
+            let v = u[i0 + c * nl] + wg;
             for p in 0..m {
-                u_prev[idx[p] + c * nl] = v;
+                u[idx[p] + c * nl] = v;
             }
         }
     }

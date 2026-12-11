@@ -99,7 +99,7 @@ fn stored_geometry_equals_recomputed() {
         r.mlt_dg::<3>(&k, &u, &mut a, 1.0);
         s.mlt_dg::<3>(&k, &u, &mut b, 1.0);
         assert_eq!(a, b, "q2={q2}");
-        assert_eq!(r.local_mass(&Constant(1.0)), s.local_mass(&Constant(1.0)));
+        assert_eq!(r.mass_dg(&Constant(1.0)), s.mass_dg(&Constant(1.0)));
     }
 }
 
@@ -116,7 +116,7 @@ fn node_quadrature_is_the_identity() {
     assert_eq!(space.quadrature_values::<Nodes, 2>(&u), u);
     assert_eq!(
         space.quadrature_weights::<Nodes>(),
-        space.local_mass(&Constant(1.0))
+        space.mass_dg(&Constant(1.0))
     );
     let x = space.quadrature_xyz::<Nodes>();
     let s = space.sample::<2>(|x| x);
@@ -128,7 +128,7 @@ fn node_quadrature_is_the_identity() {
 
 /// The node rule `S::Nodes` is available without being declared, with the
 /// node geometry: the same results as when declared, `mlt_mixed_dg` on it is
-/// `mlt_dg`, and `local_load` is `local_load_with` on it (all bitwise).
+/// `mlt_dg`, and `load_dg` is `load_with_dg` on it (all bitwise).
 #[test]
 fn node_rule_is_implicit() {
     type Nodes = <Iso2<5> as ondomathx_sem::Shape<2>>::Nodes;
@@ -149,8 +149,8 @@ fn node_rule_is_implicit() {
     );
     let f = |x: [f64; 2]| [x[0] * x[1], x[1].sin()];
     assert_eq!(
-        implicit.local_load::<2>(f),
-        declared.local_load_with::<Nodes, 2>(f)
+        implicit.load_dg::<2>(f),
+        declared.load_with_dg::<Nodes, 2>(f)
     );
     let k = IsotropicElastic {
         lambda: Constant(2.0),
@@ -340,6 +340,6 @@ fn deformed_cube_is_mapped() {
     assert_eq!(kinds(&space), [0, 0, 0, 8]);
     let vol: f64 = space.quadrature_weights::<Q>().iter().sum();
     assert!(vol > 0.5 && vol < 2.0, "volume {vol}");
-    let nodal: f64 = space.local_mass(&Constant(1.0)).iter().sum();
+    let nodal: f64 = space.mass_dg(&Constant(1.0)).iter().sum();
     assert!((vol - nodal).abs() < 1e-3, "{vol} vs nodal {nodal}");
 }

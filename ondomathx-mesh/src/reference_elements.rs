@@ -268,7 +268,9 @@ pub struct ReferenceElement {
     pub faces: &'static [[usize; 4]],
     pub edges: &'static [[usize; 2]],
     pub vertexes: &'static [[f64; 3]],
-    pub normals: &'static [[f64; 3]],
+    //Unit outward normal of each facet (entity of dimension dim − 1: an edge
+    //in 2D, indexed like `edges`; a face in 3D, indexed like `faces`).
+    pub facet_normals: &'static [[f64; 3]],
 }
 
 pub const VERTEX: ReferenceElement = ReferenceElement {
@@ -276,7 +278,7 @@ pub const VERTEX: ReferenceElement = ReferenceElement {
     faces: &VERTEX_FACES_TOPOLOGY,
     edges: &VERTEX_EDGES_TOPOLOGY,
     vertexes: &VERTEX_VERTEXES,
-    normals: &VERTEX_NORMALS,
+    facet_normals: &VERTEX_NORMALS,
 };
 
 pub const EDGE: ReferenceElement = ReferenceElement {
@@ -284,7 +286,7 @@ pub const EDGE: ReferenceElement = ReferenceElement {
     faces: &EDGE_FACES_TOPOLOGY,
     edges: &EDGE_EDGES_TOPOLOGY,
     vertexes: &EDGE_VERTEXES,
-    normals: &EDGE_NORMALS,
+    facet_normals: &EDGE_NORMALS,
 };
 
 pub const TRIANGLE: ReferenceElement = ReferenceElement {
@@ -292,7 +294,7 @@ pub const TRIANGLE: ReferenceElement = ReferenceElement {
     faces: &TRIANGLE_FACES_TOPOLOGY,
     edges: &TRIANGLE_EDGES_TOPOLOGY,
     vertexes: &TRIANGLE_VERTEXES,
-    normals: &TRIANGLE_NORMALS,
+    facet_normals: &TRIANGLE_NORMALS,
 };
 
 pub const QUADRANGLE: ReferenceElement = ReferenceElement {
@@ -300,7 +302,7 @@ pub const QUADRANGLE: ReferenceElement = ReferenceElement {
     faces: &QUADRANGLE_FACES_TOPOLOGY,
     edges: &QUADRANGLE_EDGES_TOPOLOGY,
     vertexes: &QUADRANGLE_VERTEXES,
-    normals: &QUADRANGLE_NORMALS,
+    facet_normals: &QUADRANGLE_NORMALS,
 };
 
 pub const HEXAHEDRON: ReferenceElement = ReferenceElement {
@@ -308,7 +310,7 @@ pub const HEXAHEDRON: ReferenceElement = ReferenceElement {
     faces: &HEXAHEDRON_FACES_TOPOLOGY,
     edges: &HEXAHEDRON_EDGES_TOPOLOGY,
     vertexes: &HEXAHEDRON_VERTEXES,
-    normals: &HEXAHEDRON_NORMALS,
+    facet_normals: &HEXAHEDRON_NORMALS,
 };
 
 pub const TETRAHEDRON: ReferenceElement = ReferenceElement {
@@ -316,7 +318,7 @@ pub const TETRAHEDRON: ReferenceElement = ReferenceElement {
     faces: &TETRAHEDRON_FACES_TOPOLOGY,
     edges: &TETRAHEDRON_EDGES_TOPOLOGY,
     vertexes: &TETRAHEDRON_VERTEXES,
-    normals: &TETRAHEDRON_NORMALS,
+    facet_normals: &TETRAHEDRON_NORMALS,
 };
 
 //***************************************************************************
@@ -342,6 +344,66 @@ impl ReferenceElement {
         self.faces[f][2] == self.faces[f][3]
     }
 
+    //Facets: the entities of dimension dim − 1 (edges of a 2D element, faces
+    //of a 3D one), indexed like `edges` in 2D and like `faces` in 3D.
+    pub fn get_nfacets(&self) -> usize {
+        match self.get_dim() {
+            2 => self.get_nedges(),
+            3 => self.get_nfaces(),
+            d => panic!("facets are defined for 2D and 3D reference elements, not dimension {d}"),
+        }
+    }
+
+    //Local vertex indices of facet `f`, in the order of the edge/face table
+    //(a triangular face: its 3 distinct vertices).
+    pub fn facet_vertexes(&self, f: usize) -> &'static [usize] {
+        assert!(f < self.get_nfacets(), "facet {f} out of range");
+        match self.get_dim() {
+            2 => &self.edges[f],
+            _ => {
+                if self.is_face_triangular(f) {
+                    &self.faces[f][..3]
+                } else {
+                    &self.faces[f]
+                }
+            }
+        }
+    }
+
+    //Unit outward normal of facet `f`.
+    pub fn facet_normal(&self, f: usize) -> [f64; 3] {
+        assert!(f < self.get_nfacets(), "facet {f} out of range");
+        self.facet_normals[f]
+    }
+
+    //Affine parametrization of facet `f`: uvw = origin + s·d1 + t·d2, with
+    //(s, t) the reference coordinates of the facet's own reference element
+    //(segment [0, 1], unit triangle, unit square), the convention of
+    //uvw_face_transform. d2 = 0 for an edge.
+    pub fn facet_frame(&self, f: usize) -> ([f64; 3], [f64; 3], [f64; 3]) {
+        let v = self.facet_vertexes(f);
+        let origin = self.vertexes[v[0]];
+        let d1 = vec_diff!(self.vertexes[v[1]], origin);
+        let d2 = if self.get_dim() == 3 {
+            vec_diff!(self.vertexes[v[v.len() - 1]], origin)
+        } else {
+            [0.0; 3]
+        };
+        (origin, d1, d2)
+    }
+
+    //Centroid of the reference element: the mean of its vertices.
+    pub fn centroid(&self) -> [f64; 3] {
+        let n = self.get_nvertexes() as f64;
+        let mut c = [0.0; 3];
+        for v in self.vertexes {
+            for a in 0..3 {
+                c[a] += v[a] / n;
+            }
+        }
+        c
+    }
+
     pub fn is_inside(&self, uvw: &[f64]) -> bool {
         match self.get_dim() {
             1 => {
@@ -354,7 +416,7 @@ impl ReferenceElement {
                 }
 
                 for e in 0..self.get_nedges() {
-                    let n = self.normals[e];
+                    let n = self.facet_normals[e];
 
                     let a = vec_diff!(uvw, self.vertexes[self.edges[e][0]]);
 
@@ -367,7 +429,7 @@ impl ReferenceElement {
             }
             3 => {
                 for f in 0..self.get_nfaces() {
-                    let n: [f64; 3] = self.normals[f];
+                    let n: [f64; 3] = self.facet_normals[f];
                     let a: [f64; 3] = vec_diff!(uvw, self.vertexes[self.faces[f][0]]);
 
                     if gt!(vec_sp!(n, a), 0.0) {
@@ -405,7 +467,7 @@ impl ReferenceElement {
             }
             2 => self.is_inside(uvw),
             3 => {
-                let n = self.normals[f];
+                let n = self.facet_normals[f];
                 let a = vec_diff!(uvw, self.vertexes[self.faces[f][0]]);
 
                 if !eq!(vec_sp!(a, n), 0.0) {

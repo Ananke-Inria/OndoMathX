@@ -99,7 +99,11 @@ impl Square {
 impl Mesh for Square {
     //Structured numbering, any counts (n[2] is ignored).
     fn get_tensor_numbering(&self, n: [usize; 3]) -> (Vec<Vec<usize>>, usize) {
-        assert!(n[0] >= 2 && n[1] >= 2, "at least 2 DoFs per direction, got {:?}", &n[..2]);
+        assert!(
+            n[0] >= 2 && n[1] >= 2,
+            "at least 2 DoFs per direction, got {:?}",
+            &n[..2]
+        );
         self.get_numbering(n[0], n[1])
     }
 
@@ -407,6 +411,7 @@ impl Mesh for Square {
 
         gey * self.nx + gex
     }
+
     //Writes the Jacobian of the analytic element map (composed with the
     //attached deformation if any), row-major: the cells are axis-aligned
     //rectangles so the undeformed Jacobian is exactly diag(hx, hy) (2×2);

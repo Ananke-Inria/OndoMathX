@@ -68,6 +68,14 @@ setup.
   literals, the antisymmetry `D[n−1−i][n−1−j] = −D[i][j]` (even/odd split:
   rows `i`, `n−1−i` together), zeros skipped. Could move into lobatto (a
   `cubecl` feature); not decided — to be measured on an NVIDIA GPU first.
+- **Leapfrog in its increment form** (2026-12-02, both GPU crates): the
+  state is `u` (per copy) and `w = uⁿ − uⁿ⁻¹` (per distinct node),
+  `wⁿ⁺¹ = wⁿ + Δⁿ`, `uⁿ⁺¹ = uⁿ + wⁿ⁺¹`, instead of `2uⁿ − uⁿ⁻¹ + Δⁿ`: the same
+  iterates in exact arithmetic and the same cost, but in f32 `w` keeps its
+  own precision. On TetriX's heart (8 491 steps) the drift from f64 fell
+  from 1.1·10⁻² to 6·10⁻⁶ (see `ondomathx-tetrix-gpu/CLAUDE.md`); here
+  `u(T)` vs the CPU 2.1 → 1.5·10⁻⁶ (elastic, order 4), 2.6 → 1.0·10⁻⁶
+  (acoustic, order 6); the cube example's snapshots 5.6·10⁻⁸–1.7·10⁻⁶.
 - **Fused sum + update** (`src/update.rs`), one thread per distinct node,
   copy indices read once, any number of components. (On the CPU the same
   fusion is slower than two passes; on the GPU one pass is the natural
@@ -104,10 +112,46 @@ coefficients by label, T = 1. K·u in ms; **bold** = default layout.
   coefficients with "thread t loads coefficient t", but has only 16 threads
   for 4 points; now loaded in steps of n².
 
+## Examples
+
+- `examples/elastic_wave_cube.rs`: the GPU version of `ondomathx-sem`'s
+  example (same problem, 20³, order 4, T = 1, same binary `.vtk` snapshots
+  through sem's `VtkWriter`; output in `out/`, git-ignored). An untimed
+  warm-up step absorbs the kernels' compilation (first launch); the queued
+  steps are waited for before a snapshot is timed. 2026-12-02, mains: 428
+  steps in 0.31 s, of which 0.09 s of output (10 snapshots, 653 MB), against
+  1.63 s for the CPU example; snapshots equal to the CPU ones to
+  1.2·10⁻⁷–1.9·10⁻⁶ (relative L2, ParaView's reader).
+- Scaling of the GPU loop with the mesh (the same problem without output, a
+  temporary version of the example, not kept), 2026-12-02, mains:
+
+  | n | elements | dofs | steps | GPU loop (s) | ms/step | ns/(dof·step) |
+  |---|---|---|---|---|---|---|
+  | 5 | 125 | 27 783 | 107 | 0.006 | 0.057 | 2.04 |
+  | 10 | 1 000 | 206 763 | 214 | 0.029 | 0.134 | 0.65 |
+  | 15 | 3 375 | 680 943 | 321 | 0.060 | 0.188 | 0.28 |
+  | 20 | 8 000 | 1 594 323 | 428 | 0.198 | 0.462 | 0.29 |
+  | 25 | 15 625 | 3 090 903 | 535 | 0.466 | 0.870 | 0.28 |
+  | 30 | 27 000 | 5 314 683 | 641 | 0.974 | 1.519 | 0.29 |
+  | 40 | 64 000 | 12 519 843 | 855 | 3.189 | 3.730 | 0.30 |
+  | 50 | 125 000 | 24 361 803 | 1 069 | 8.036 | 7.518 | 0.31 |
+  | 60 | 216 000 | 41 992 563 | 1 283 | 17.402 | 13.563 | 0.32 |
+
+  From 15³ on, a step costs ~0.3 ns per dof (linear in the size); below,
+  the GPU is not filled.
+- **Grid limit (fixed 2026-12-02)**: launches were 1D grids, one cube per
+  element, and wgpu/Metal allow 65 535 cubes per dimension: from 41³
+  elements the launch failed in a CubeCL thread while the program went on
+  (silently wrong timings). `GpuSpace` now folds the cubes into a 2D grid
+  within `max_cube_count` (the kernels use the linear `CUBE_POS` /
+  `ABSOLUTE_POS`); test `more_than_65535_elements`.
+- `examples/bench.rs`: the layouts and the full step against the CPU.
+
 ## Tests
 
 `tests/sweeps.rs`: hard-coded and table sweeps vs lobatto (`D`, `Dᵀ`; 4, 5,
 7, 8 points); `ondomathx-sem`'s points are lobatto's. `tests/parity.rs`: both
 physics, orders 3, 4, 6, 7: K·u of every layout vs `mlt_dg` (< 10⁻⁴), 60
-leapfrog steps in the default layout vs the CPU (< 10⁻⁴), the default layouts.
+leapfrog steps in the default layout vs the CPU (< 10⁻⁴), the default layouts;
+and K·u on 41³ elements (more cubes than a grid dimension holds).
 They need a GPU (Metal on the Mac).

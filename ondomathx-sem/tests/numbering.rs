@@ -55,7 +55,7 @@ fn numbering_does_not_change_storage_or_local_operators() {
     sc.mlt_dg::<3>(&k, &u, &mut vc, 1.0);
     sd.mlt_dg::<3>(&k, &u, &mut vd, 1.0);
     assert_eq!(vc, vd);
-    assert_eq!(sc.local_mass(&Constant(2.0)), sd.local_mass(&Constant(2.0)));
+    assert_eq!(sc.mass_dg(&Constant(2.0)), sd.mass_dg(&Constant(2.0)));
 }
 
 #[test]
@@ -86,30 +86,25 @@ fn inverse_mass_panics_without_numbering() {
 
 #[test]
 #[should_panic(expected = "Numbering::Continuous")]
-fn max_eigenvalue_panics_without_numbering() {
-    let s = discontinuous_2d();
-    let k = IsotropicElastic {
-        lambda: Constant(2.0),
-        mu: Constant(1.0),
-    };
-    let _ = s.max_eigenvalue::<2>(&k, &Constant(1.0), 10, 1e-6);
+fn start_vector_panics_without_numbering() {
+    let _ = discontinuous_2d().start_vector::<2>();
 }
 
 /// `inverse_mass_dg` is the element-local mass inverse on any space, bit for bit
-/// `1 / local_mass`; `inverse_mass` is `1 / Σ_shared local_mass`.
+/// `1 / mass_dg`; `inverse_mass` is `1 / Σ_shared mass_dg`.
 #[test]
 fn inverse_mass_is_local_and_c_inverse_mass_is_assembled() {
     let mesh = square(3, 2, true, Some(bending_2d()));
     let rho = PerLabel(vec![Some(1.5); 8]);
     for numbering in [Numbering::None, Numbering::Continuous] {
         let s = Space::<2, Iso2<4>>::new(&mesh, numbering);
-        let m = s.local_mass(&rho);
+        let m = s.mass_dg(&rho);
         let inv = s.inverse_mass_dg(&rho);
         let expected: Vec<f64> = m.iter().map(|x| 1.0 / x).collect();
         assert_eq!(inv.diagonal().unwrap(), expected.as_slice());
     }
     let s = Space::<2, Iso2<4>>::new(&mesh, Numbering::Continuous);
-    let mut m = s.local_mass(&rho);
+    let mut m = s.mass_dg(&rho);
     s.sum_shared::<1>(&mut m);
     let expected: Vec<f64> = m.iter().map(|x| 1.0 / x).collect();
     assert_eq!(

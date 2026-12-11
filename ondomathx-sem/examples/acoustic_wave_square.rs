@@ -27,6 +27,7 @@ use ondomathx_sem::{Iso2, Numbering, Space, VizirWriter, VtkField, VtkWriter};
 
 use ondomathx_toolbox::io_vizir::write_sols;
 use ondomathx_toolbox::signals::{gaussian};
+use ondomathx_toolbox::lal;
 
 fn main() {
     // 1. The mesh: [0, 1]² cut into 100 × 100 quadrangles (`ondomathx-mesh`).
@@ -51,7 +52,15 @@ fn main() {
 
     // 4. The time step: 95 % of the stability limit 2 / √λ_max(M⁻¹K), with
     //    λ_max estimated by power iteration.
-    let eig = space.max_eigenvalue::<1>(&stiffness, &density, 5000, 1e-3);
+    let m_dg = space.mass_dg(&density); // the mass per node copy, for ⟨·, ·⟩_M
+    let eig = lal::power_iteration(
+        |y| inv_mass.apply::<1>(y),                        // y ← M⁻¹ y
+        |x, y| space.mlt_assembled::<1>(&stiffness, x, y), // y ← K x
+        |a, b| space.mass_inner::<1>(&m_dg, a, b),         // ⟨a, b⟩_M
+        space.start_vector::<1>(),
+        1e-3,
+        5000,
+    );
     let dt = 0.95 * 2.0 / eig.lambda.sqrt(); // 95 % of the leapfrog limit 2 / √λ_max
     let t_end = 1.0;
     let steps = (t_end / dt).ceil() as usize;
